@@ -11,6 +11,15 @@ export interface AegisClientOptions {
   fetch?: typeof globalThis.fetch;
 }
 
+function isPublicAuthPath(url: string): boolean {
+  return (
+    url.includes("/api/v1/auth/login") ||
+    url.includes("/api/v1/auth/refresh") ||
+    url.includes("/api/v1/auth/oidc/start") ||
+    url.includes("/api/v1/auth/oidc/callback")
+  );
+}
+
 export function createAegisClient(options: AegisClientOptions): AegisClient {
   const client = createClient<paths>({
     baseUrl: options.baseUrl ?? "",
@@ -33,6 +42,9 @@ export function createAegisClient(options: AegisClientOptions): AegisClient {
 
   const authMiddleware: Middleware = {
     async onRequest({ request }) {
+      if (isPublicAuthPath(request.url)) {
+        return request;
+      }
       const token = await options.getAccessToken();
       if (token) {
         request.headers.set("Authorization", `Bearer ${token}`);
@@ -40,8 +52,16 @@ export function createAegisClient(options: AegisClientOptions): AegisClient {
       return request;
     },
     async onResponse({ request, response }) {
-      if (response.status !== 401 || request.headers.get("X-Aegis-Retried") === "1") {
-        if (response.status === 401 && options.onUnauthorized) {
+      if (
+        response.status !== 401 ||
+        isPublicAuthPath(request.url) ||
+        request.headers.get("X-Aegis-Retried") === "1"
+      ) {
+        if (
+          response.status === 401 &&
+          !isPublicAuthPath(request.url) &&
+          options.onUnauthorized
+        ) {
           options.onUnauthorized();
         }
         return response;
