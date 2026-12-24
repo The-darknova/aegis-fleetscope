@@ -117,13 +117,15 @@ export function AppShell({
     return (
       <main id="main-content" className="mx-auto max-w-md p-8 text-center">
         <p className="text-sm text-[var(--muted)]">
-          Redirecting to sign in...
+          {isLoading ? "Loading session..." : "Redirecting to sign in..."}
         </p>
-        <div className="mt-4">
-          <Button asChild variant="outline">
-            <Link href="/login">Go to Login</Link>
-          </Button>
-        </div>
+        {!isLoading ? (
+          <div className="mt-4">
+            <Button asChild variant="outline">
+              <Link href="/login">Go to Login</Link>
+            </Button>
+          </div>
+        ) : null}
       </main>
     );
   }

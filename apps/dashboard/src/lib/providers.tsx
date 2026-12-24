@@ -35,6 +35,7 @@ interface AppSessionContextValue {
 }
 
 const AppSessionContext = React.createContext<AppSessionContextValue | null>(null);
+const noopSubscribe = () => () => {};
 
 function SessionBootstrap({
   client,
@@ -43,6 +44,11 @@ function SessionBootstrap({
   client: AegisClient;
   children: React.ReactNode;
 }) {
+  const hydrated = React.useSyncExternalStore(
+    noopSubscribe,
+    () => true,
+    () => false,
+  );
   const session = React.useSyncExternalStore(
     subscribeSession,
     getStoredSession,
@@ -89,7 +95,7 @@ function SessionBootstrap({
     client,
     session,
     user: authMeQuery.data ?? null,
-    isLoading: Boolean(session?.access_token) && authMeQuery.isLoading,
+    isLoading: !hydrated || (Boolean(session?.access_token) && authMeQuery.isLoading),
     isAuthenticated: Boolean(session?.access_token),
     setSession,
     logout,
