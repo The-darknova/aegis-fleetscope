@@ -54,7 +54,7 @@ sqlx = { version = "0.8", default-features = false, features = [
 ] }
 
 # Messaging
-async-nats = "0.40"
+async-nats = "0.53"
 
 # TLS & Cryptography
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging"] }
@@ -64,7 +64,7 @@ rustls-pemfile = "2.2"
 rcgen = { version = "0.13", features = ["pem", "x509-parser"] }
 x509-parser = { version = "0.17", features = ["verify"] }
 time = "0.3"
-ed25519-dalek = { version = "2", features = ["rand_core", "pkcs8", "pem"] }
+ed25519-dalek = { version = "3", features = ["rand_core", "pkcs8", "pem"] }
 argon2 = "0.5"
 jsonwebtoken = "9"
 openidconnect = "4"
@@ -77,7 +77,7 @@ rand = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
-quick-xml = "0.37"
+quick-xml = "0.43"
 
 # Types, CLI, Errors, Observability
 uuid = { version = "1", features = ["v4", "serde"] }
@@ -89,5 +89,5 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
 # Testing
-testcontainers = "0.23"
-testcontainers-modules = { version = "0.11", features = ["postgres"] }
+testcontainers = "0.29"
+testcontainers-modules = { version = "0.16", features = ["postgres"] }

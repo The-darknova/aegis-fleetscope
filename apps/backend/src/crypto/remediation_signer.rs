@@ -183,12 +183,11 @@ impl RemediationSigner {
 #[cfg(test)]
 mod tests {
     use ed25519_dalek::pkcs8::EncodePrivateKey;
-    use rand::rngs::OsRng;
 
     use super::*;
 
     fn test_pem_pair() -> (String, VerifyingKey) {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::from_bytes(&rand::random());
         let vk = sk.verifying_key();
         let pem = sk
             .to_pkcs8_pem(ed25519_dalek::pkcs8::spki::der::pem::LineEnding::LF)

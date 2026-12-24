@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use quick_xml::events::Event;
-use quick_xml::Reader;
+use quick_xml::{Reader, XmlVersion};
 
 use crate::error::BackendError;
 
@@ -91,14 +91,21 @@ pub fn parse_openscap_arf(xml_bytes: &[u8]) -> Result<ParsedOpenScapReport, Back
             Ok(Event::Start(e)) => {
                 let local = e.local_name();
                 match local.as_ref() {
-                    b"Rule" => {
+                    "Rule" => {
                         let mut id = String::new();
                         let mut sev = String::from("unknown");
                         for attr in e.attributes().flatten() {
-                            if attr.key.as_ref() == b"id" {
-                                id = String::from_utf8_lossy(&attr.value).into_owned();
-                            } else if attr.key.as_ref() == b"severity" {
-                                sev = normalize_severity(&String::from_utf8_lossy(&attr.value));
+                            if attr.key.as_ref() == "id" {
+                                id = attr
+                                    .normalized_value(XmlVersion::Implicit1_0)
+                                    .map(|v| v.into_owned())
+                                    .unwrap_or_else(|_| attr.value.into_owned());
+                            } else if attr.key.as_ref() == "severity" {
+                                let raw = attr
+                                    .normalized_value(XmlVersion::Implicit1_0)
+                                    .map(|v| v.into_owned())
+                                    .unwrap_or_else(|_| attr.value.into_owned());
+                                sev = normalize_severity(&raw);
                             }
                         }
                         if !id.is_empty() {
@@ -109,10 +116,10 @@ pub fn parse_openscap_arf(xml_bytes: &[u8]) -> Result<ParsedOpenScapReport, Back
                             current_rule_id = Some(id);
                         }
                     }
-                    b"title" if current_rule_id.is_some() => {
+                    "title" if current_rule_id.is_some() => {
                         in_rule_title = true;
                     }
-                    b"fix" => {
+                    "fix" => {
                         if let Some(ref rid) = current_rule_id {
                             let entry = rules_meta.entry(rid.clone()).or_default();
                             entry.remediation_available = true;
@@ -127,17 +134,24 @@ pub fn parse_openscap_arf(xml_bytes: &[u8]) -> Result<ParsedOpenScapReport, Back
                             }
                         }
                     }
-                    b"TestResult" => {
+                    "TestResult" => {
                         in_test_result = true;
                     }
-                    b"rule-result" if in_test_result => {
+                    "rule-result" if in_test_result => {
                         let mut idref = String::new();
                         let mut sev = String::new();
                         for attr in e.attributes().flatten() {
-                            if attr.key.as_ref() == b"idref" {
-                                idref = String::from_utf8_lossy(&attr.value).into_owned();
-                            } else if attr.key.as_ref() == b"severity" {
-                                sev = normalize_severity(&String::from_utf8_lossy(&attr.value));
+                            if attr.key.as_ref() == "idref" {
+                                idref = attr
+                                    .normalized_value(XmlVersion::Implicit1_0)
+                                    .map(|v| v.into_owned())
+                                    .unwrap_or_else(|_| attr.value.into_owned());
+                            } else if attr.key.as_ref() == "severity" {
+                                let raw = attr
+                                    .normalized_value(XmlVersion::Implicit1_0)
+                                    .map(|v| v.into_owned())
+                                    .unwrap_or_else(|_| attr.value.into_owned());
+                                sev = normalize_severity(&raw);
                             }
                         }
                         if !idref.is_empty() {
@@ -148,10 +162,10 @@ pub fn parse_openscap_arf(xml_bytes: &[u8]) -> Result<ParsedOpenScapReport, Back
                             current_result_fixer_id = None;
                         }
                     }
-                    b"result" if current_result_rule_id.is_some() => {
+                    "result" if current_result_rule_id.is_some() => {
                         in_result_value = true;
                     }
-                    b"score" if in_test_result => {
+                    "score" if in_test_result => {
                         in_score = true;
                     }
                     _ => {}
@@ -159,7 +173,7 @@ pub fn parse_openscap_arf(xml_bytes: &[u8]) -> Result<ParsedOpenScapReport, Back
             }
             Ok(Event::Empty(e)) => {
                 let local = e.local_name();
-                if local.as_ref() == b"fix" {
+                if local.as_ref() == "fix" {
                     if let Some(ref rid) = current_rule_id {
                         let entry = rules_meta.entry(rid.clone()).or_default();
                         entry.remediation_available = true;
@@ -176,16 +190,11 @@ pub fn parse_openscap_arf(xml_bytes: &[u8]) -> Result<ParsedOpenScapReport, Back
                 }
             }
             Ok(Event::Text(e)) => {
-                let text = e
-                    .unescape()
-                    .map_err(|err| BackendError::BadRequest(format!("invalid XML text: {err}")))?
-                    .into_owned();
+                let text = e.xml10_content().into_owned();
                 if in_rule_title {
                     if let Some(ref rid) = current_rule_id {
                         if let Some(meta) = rules_meta.get_mut(rid) {
-                            if meta.title.is_empty() {
-                                meta.title = text;
-                            }
+                            meta.title.push_str(&text);
                         }
                     }
                 } else if in_result_value {
@@ -201,22 +210,50 @@ pub fn parse_openscap_arf(xml_bytes: &[u8]) -> Result<ParsedOpenScapReport, Back
                     }
                 }
             }
+            Ok(Event::GeneralRef(e)) => {
+                let resolved = match e.resolve_char_ref() {
+                    Ok(Some(ch)) => ch.to_string(),
+                    Ok(None) => match e.as_ref() {
+                        "lt" => "<".to_string(),
+                        "gt" => ">".to_string(),
+                        "amp" => "&".to_string(),
+                        "apos" => "'".to_string(),
+                        "quot" => "\"".to_string(),
+                        other => format!("&{other};"),
+                    },
+                    Err(err) => {
+                        return Err(BackendError::BadRequest(format!(
+                            "invalid XML entity reference: {err}"
+                        )));
+                    }
+                };
+                if in_rule_title {
+                    if let Some(ref rid) = current_rule_id {
+                        if let Some(meta) = rules_meta.get_mut(rid) {
+                            meta.title.push_str(&resolved);
+                        }
+                    }
+                } else if in_result_value {
+                    current_result_status.push_str(&resolved);
+                    current_result_status = normalize_xccdf_result(&current_result_status);
+                }
+            }
             Ok(Event::End(e)) => {
                 let local = e.local_name();
                 match local.as_ref() {
-                    b"Rule" => {
+                    "Rule" => {
                         current_rule_id = None;
                     }
-                    b"title" => {
+                    "title" => {
                         in_rule_title = false;
                     }
-                    b"result" => {
+                    "result" => {
                         in_result_value = false;
                     }
-                    b"score" => {
+                    "score" => {
                         in_score = false;
                     }
-                    b"rule-result" if current_result_rule_id.is_some() => {
+                    "rule-result" if current_result_rule_id.is_some() => {
                         let rule_id = current_result_rule_id.take().unwrap_or_default();
                         let meta = rules_meta.get(&rule_id);
                         let title = meta
@@ -255,7 +292,7 @@ pub fn parse_openscap_arf(xml_bytes: &[u8]) -> Result<ParsedOpenScapReport, Back
                             fixer_id,
                         });
                     }
-                    b"TestResult" => {
+                    "TestResult" => {
                         in_test_result = false;
                     }
                     _ => {}

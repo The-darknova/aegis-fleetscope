@@ -1,6 +1,6 @@
-FROM rust:1.88-bookworm AS builder
+FROM rust:1-alpine AS builder
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends protobuf-compiler && rm -rf /var/lib/apt/lists/*
+RUN apk add --no-cache build-base musl-dev protoc protobuf-dev
 COPY Cargo.toml Cargo.lock ./
 COPY .sqlx ./.sqlx
 COPY packages/shared-proto ./packages/shared-proto
@@ -10,9 +10,9 @@ COPY apps/agent ./apps/agent
 ENV SQLX_OFFLINE=true
 RUN cargo build --release -p aegis-backend --bin aegis-backend
 
-FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
-RUN useradd --system --uid 10001 aegis
+FROM alpine:latest
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates libgcc
+RUN addgroup -S aegis && adduser -S -G aegis aegis
 COPY --from=builder /app/target/release/aegis-backend /usr/local/bin/aegis-backend
 USER aegis
 ENTRYPOINT ["/usr/local/bin/aegis-backend"]

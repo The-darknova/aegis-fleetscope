@@ -56,7 +56,6 @@ use ed25519_dalek::pkcs8::spki::der::pem::LineEnding;
 use ed25519_dalek::pkcs8::{EncodePrivateKey, EncodePublicKey};
 use ed25519_dalek::{Signer, SigningKey};
 use futures::StreamExt;
-use rand::rngs::OsRng;
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, SanType,
 };
@@ -267,11 +266,11 @@ async fn phase6_signed_remediation_security_and_e2e_suite() {
     let srv_key = KeyPair::generate().unwrap();
     let srv_cert = srv_params.signed_by(&srv_key, &ca_cert, &ca_key).unwrap();
 
-    let rem_sk = SigningKey::generate(&mut OsRng);
+    let rem_sk = SigningKey::from_bytes(&rand::random());
     let rem_pem = rem_sk.to_pkcs8_pem(LineEnding::LF).unwrap().to_string();
     let rem_signer = Arc::new(RemediationSigner::from_pkcs8_pem("phase6-v1", &rem_pem).unwrap());
 
-    let jwt_sk = SigningKey::generate(&mut OsRng);
+    let jwt_sk = SigningKey::from_bytes(&rand::random());
     let jwt_priv = jwt_sk.to_pkcs8_pem(LineEnding::LF).unwrap();
     let jwt_pub = jwt_sk
         .verifying_key()
@@ -1373,7 +1372,7 @@ async fn approved_outbox_sweeper_dispatches_undispatched_and_expires_stale() {
     .await
     .unwrap();
 
-    let sk = SigningKey::generate(&mut OsRng);
+    let sk = SigningKey::from_bytes(&rand::random());
     let pem = sk.to_pkcs8_pem(LineEnding::LF).unwrap();
     let signer = Arc::new(RemediationSigner::from_pkcs8_pem("kid-sweep-1", &pem).unwrap());
 
@@ -1558,7 +1557,7 @@ async fn idempotent_nats_redelivery_records_single_execution_without_mismatch_au
     .await
     .unwrap();
 
-    let sk = SigningKey::generate(&mut OsRng);
+    let sk = SigningKey::from_bytes(&rand::random());
     let pem = sk.to_pkcs8_pem(LineEnding::LF).unwrap();
     let signer = Arc::new(RemediationSigner::from_pkcs8_pem("kid-idem-1", &pem).unwrap());
 

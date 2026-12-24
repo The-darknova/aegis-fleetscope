@@ -131,7 +131,6 @@ mod tests {
     use ed25519_dalek::pkcs8::spki::EncodePublicKey;
     use ed25519_dalek::pkcs8::EncodePrivateKey;
     use ed25519_dalek::SigningKey;
-    use rand::rngs::OsRng;
     use tower::ServiceExt;
     use utoipa::OpenApi;
     use uuid::Uuid;
@@ -140,7 +139,7 @@ mod tests {
     use crate::http::openapi::ApiDoc;
 
     fn test_state() -> AppState {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::from_bytes(&rand::random());
         let priv_pem = sk.to_pkcs8_pem(LineEnding::LF).unwrap();
         let pub_pem = sk
             .verifying_key()
@@ -148,7 +147,7 @@ mod tests {
             .unwrap();
         let jwt =
             Arc::new(JwtManager::from_ed_pem(priv_pem.as_bytes(), pub_pem.as_bytes()).unwrap());
-        let rem_sk = SigningKey::generate(&mut OsRng);
+        let rem_sk = SigningKey::from_bytes(&rand::random());
         let rem_priv_pem = rem_sk.to_pkcs8_pem(LineEnding::LF).unwrap();
         let remediation_signer =
             Arc::new(RemediationSigner::from_pkcs8_pem("test-kid-v1", &rem_priv_pem).unwrap());

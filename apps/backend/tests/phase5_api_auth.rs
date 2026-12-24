@@ -36,7 +36,6 @@ use ed25519_dalek::pkcs8::spki::der::pem::LineEnding;
 use ed25519_dalek::pkcs8::{EncodePrivateKey, EncodePublicKey};
 use ed25519_dalek::SigningKey;
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
-use rand::rngs::OsRng;
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, SanType,
 };
@@ -473,11 +472,11 @@ async fn phase5_auth_oidc_rbac_dispatch_and_sse_suite() {
     let srv_key = KeyPair::generate().unwrap();
     let srv_cert = srv_params.signed_by(&srv_key, &ca_cert, &ca_key).unwrap();
 
-    let rem_sk = SigningKey::generate(&mut OsRng);
+    let rem_sk = SigningKey::from_bytes(&rand::random());
     let rem_pem = rem_sk.to_pkcs8_pem(LineEnding::LF).unwrap().to_string();
     let rem_signer = Arc::new(RemediationSigner::from_pkcs8_pem("phase5-v1", &rem_pem).unwrap());
 
-    let jwt_sk = SigningKey::generate(&mut OsRng);
+    let jwt_sk = SigningKey::from_bytes(&rand::random());
     let jwt_priv = jwt_sk.to_pkcs8_pem(LineEnding::LF).unwrap();
     let jwt_pub = jwt_sk
         .verifying_key()

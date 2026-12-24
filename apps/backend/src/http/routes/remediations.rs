@@ -357,14 +357,13 @@ mod tests {
     use ed25519_dalek::pkcs8::spki::der::pem::LineEnding;
     use ed25519_dalek::pkcs8::EncodePrivateKey;
     use ed25519_dalek::SigningKey;
-    use rand::rngs::OsRng;
     use sha2::{Digest, Sha256};
 
     use super::*;
 
     #[test]
     fn sign_remediation_approval_produces_verifiable_signature_and_digest() {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::from_bytes(&rand::random());
         let pem = sk.to_pkcs8_pem(LineEnding::LF).unwrap();
         let signer = RemediationSigner::from_pkcs8_pem("kid-test-1", &pem).unwrap();
 

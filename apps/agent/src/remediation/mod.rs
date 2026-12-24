@@ -356,7 +356,6 @@ mod tests {
     use base64::Engine;
     use chrono::{Duration, SecondsFormat};
     use ed25519_dalek::{Signer, SigningKey};
-    use rand::rngs::OsRng;
 
     use super::*;
     use crate::storage::{PersistedIdentity, StoredSigningKey};
@@ -371,7 +370,7 @@ mod tests {
     }
 
     async fn setup_test_env() -> TestEnv {
-        let signing_key = SigningKey::generate(&mut OsRng);
+        let signing_key = SigningKey::from_bytes(&rand::random());
         let kid = "rem-kid-1".to_string();
         let org_id = Uuid::new_v4();
         let agent_id = Uuid::new_v4();

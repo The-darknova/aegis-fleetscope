@@ -28,7 +28,6 @@ use chrono::{Duration as ChronoDuration, Utc};
 use ed25519_dalek::pkcs8::EncodePrivateKey;
 use ed25519_dalek::SigningKey;
 use futures::StreamExt;
-use rand::rngs::OsRng;
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, SanType,
 };
@@ -73,7 +72,7 @@ fn generate_test_pki() -> TestPki {
         .signed_by(&srv_key, &ca_cert, &ca_key)
         .expect("sign server cert");
 
-    let sk = SigningKey::generate(&mut OsRng);
+    let sk = SigningKey::from_bytes(&rand::random());
     let sk_pem = sk
         .to_pkcs8_pem(ed25519_dalek::pkcs8::spki::der::pem::LineEnding::LF)
         .expect("encode ed25519 key")

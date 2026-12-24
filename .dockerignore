@@ -1,0 +1,10 @@
+.git
+target
+node_modules
+**/node_modules
+**/.next
+deploy/certs/dev
+playwright-report
+test-results
+.worktrees
+*.log

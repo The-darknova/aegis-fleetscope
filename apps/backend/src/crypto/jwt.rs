@@ -98,12 +98,11 @@ mod tests {
     use ed25519_dalek::pkcs8::spki::der::pem::LineEnding;
     use ed25519_dalek::pkcs8::{EncodePrivateKey, EncodePublicKey};
     use ed25519_dalek::SigningKey;
-    use rand::rngs::OsRng;
 
     use super::*;
 
     fn test_jwt_manager() -> JwtManager {
-        let sk = SigningKey::generate(&mut OsRng);
+        let sk = SigningKey::from_bytes(&rand::random());
         let priv_pem = sk.to_pkcs8_pem(LineEnding::LF).unwrap();
         let pub_pem = sk
             .verifying_key()

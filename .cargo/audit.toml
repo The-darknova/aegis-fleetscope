@@ -1,0 +1,9 @@
+[advisories]
+ignore = [
+    # Transitive via async-nats 0.53 -> nkeys 0.4.5 (direct ed25519-dalek is 3.0.0 / curve25519-dalek 5.1.0; NATS NKey auth is unused).
+    "RUSTSEC-2026-0620",
+    # Unused sqlite3 binding in lockfile (sqlx uses postgres-only features; sqlite feature is disabled).
+    "RUSTSEC-2026-0459",
+    # Medium severity (5.9) transitive dependency of openidconnect 4.1.0; no stable 0.10 upstream release adopted yet.
+    "RUSTSEC-2023-0071",
+]
