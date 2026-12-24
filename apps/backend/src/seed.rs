@@ -5,10 +5,20 @@ use uuid::Uuid;
 
 use crate::error::BackendError;
 
-pub const DEV_DEFAULT_ENROLL_TOKEN: &str = "aegis-dev-enroll-token";
+pub(crate) const DEV_DEFAULT_ENROLL_TOKEN: &str = "aegis-dev-enroll-token";
 
 /// Seeds idempotent local development data (organization, owner user, default host group, dev enrollment token).
 pub async fn run_dev_seed(pool: &PgPool) -> Result<(), BackendError> {
+    let env_val = std::env::var("AEGIS_ENV").unwrap_or_else(|_| "dev".to_string());
+    if !matches!(
+        env_val.trim().to_ascii_lowercase().as_str(),
+        "dev" | "development"
+    ) {
+        return Err(BackendError::Forbidden(
+            "refusing to run dev seed outside AEGIS_ENV=dev".to_string(),
+        ));
+    }
+
     let default_org_id = Uuid::parse_str("00000000-0000-0000-0000-000000000001").unwrap();
     let default_user_id = Uuid::parse_str("00000000-0000-0000-0000-000000000010").unwrap();
     let host_group_id = Uuid::parse_str("00000000-0000-0000-0000-000000000020").unwrap();

@@ -12,7 +12,7 @@ use crate::config::AgentConfig;
 use crate::storage::PersistedAgentState;
 
 #[derive(Debug, Clone, Copy, Default)]
-struct CpuTimes {
+pub struct CpuTimes {
     idle: u64,
     total: u64,
 }
@@ -222,6 +222,24 @@ pub fn collect_host_inventory(cfg: &AgentConfig) -> HostInventory {
     }
 }
 
+/// Samples host uptime, memory, and CPU utilization (blocking `/proc` reads).
+pub fn sample_heartbeat(
+    agent_id: String,
+    prev_cpu: Option<CpuTimes>,
+    active_jobs: u32,
+) -> (Heartbeat, Option<CpuTimes>) {
+    let curr_cpu = read_proc_cpu_times();
+    let cpu_pct = compute_cpu_pct(prev_cpu, curr_cpu);
+    let hb = Heartbeat {
+        agent_id,
+        uptime_secs: read_uptime_secs(),
+        ram_bytes: read_mem_total_bytes(),
+        cpu_pct,
+        active_jobs,
+    };
+    (hb, curr_cpu)
+}
+
 /// Spawns periodic Heartbeat and HostInventory telemetry reporting onto `ControlStream`.
 pub fn spawn_telemetry_actor(
     cfg: AgentConfig,
@@ -235,7 +253,9 @@ pub fn spawn_telemetry_actor(
             tokio::time::interval(Duration::from_secs(cfg.heartbeat_interval_secs));
         let mut inv_interval =
             tokio::time::interval(Duration::from_secs(cfg.inventory_interval_secs));
-        let mut prev_cpu = read_proc_cpu_times();
+        let mut prev_cpu = tokio::task::spawn_blocking(read_proc_cpu_times)
+            .await
+            .unwrap_or(None);
 
         loop {
             tokio::select! {
@@ -245,31 +265,38 @@ pub fn spawn_telemetry_actor(
                     }
                 }
                 _ = hb_interval.tick() => {
-                    let curr_cpu = read_proc_cpu_times();
-                    let cpu_pct = compute_cpu_pct(prev_cpu, curr_cpu);
-                    prev_cpu = curr_cpu;
-
                     let agent_id = state_rx.borrow().identity.agent_id.to_string();
-                    let msg = AgentMessage {
-                        payload: Some(agent_message::Payload::Heartbeat(Heartbeat {
-                            agent_id,
-                            uptime_secs: read_uptime_secs(),
-                            ram_bytes: read_mem_total_bytes(),
-                            cpu_pct,
-                            active_jobs: active_jobs.load(Ordering::Relaxed),
-                        })),
-                    };
-                    if let Err(err) = outbound_tx.try_send(msg) {
-                        tracing::debug!(error = %err, "dropping heartbeat tick because outbound queue is full");
+                    let jobs = active_jobs.load(Ordering::Relaxed);
+                    let prev = prev_cpu;
+                    match tokio::task::spawn_blocking(move || sample_heartbeat(agent_id, prev, jobs)).await {
+                        Ok((hb, curr_cpu)) => {
+                            prev_cpu = curr_cpu;
+                            let msg = AgentMessage {
+                                payload: Some(agent_message::Payload::Heartbeat(hb)),
+                            };
+                            if let Err(err) = outbound_tx.try_send(msg) {
+                                tracing::debug!(error = %err, "dropping heartbeat tick because outbound queue is full");
+                            }
+                        }
+                        Err(err) => {
+                            tracing::warn!(error = %err, "heartbeat sampling task failed");
+                        }
                     }
                 }
                 _ = inv_interval.tick() => {
-                    let inv = collect_host_inventory(&cfg);
-                    let msg = AgentMessage {
-                        payload: Some(agent_message::Payload::Inventory(inv)),
-                    };
-                    if let Err(err) = outbound_tx.try_send(msg) {
-                        tracing::debug!(error = %err, "dropping host inventory tick because outbound queue is full");
+                    let cfg_clone = cfg.clone();
+                    match tokio::task::spawn_blocking(move || collect_host_inventory(&cfg_clone)).await {
+                        Ok(inv) => {
+                            let msg = AgentMessage {
+                                payload: Some(agent_message::Payload::Inventory(inv)),
+                            };
+                            if let Err(err) = outbound_tx.try_send(msg) {
+                                tracing::debug!(error = %err, "dropping host inventory tick because outbound queue is full");
+                            }
+                        }
+                        Err(err) => {
+                            tracing::warn!(error = %err, "host inventory sampling task failed");
+                        }
                     }
                 }
             }

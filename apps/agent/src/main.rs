@@ -36,10 +36,15 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let cli = Cli::parse();
-    let cfg = AgentConfig::load(cli.config.as_deref()).context("failed to load agent config")?;
-    let storage = AgentStorage::new(&cfg.state_dir);
+    let cfg_path = cli.config;
+    let (cfg, host_meta) = tokio::task::spawn_blocking(move || {
+        let cfg = AgentConfig::load(cfg_path.as_deref()).context("failed to load agent config")?;
+        let host_meta = collect_host_metadata(&cfg);
+        Ok::<_, anyhow::Error>((cfg, host_meta))
+    })
+    .await??;
 
-    let host_meta = collect_host_metadata(&cfg);
+    let storage = AgentStorage::new(&cfg.state_dir);
     let hostname = host_meta.hostname.clone();
 
     let initial_state = ensure_enrolled(&cfg, &storage, host_meta).await?;

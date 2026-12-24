@@ -168,18 +168,94 @@ pub async fn connect_tls13_channel(
     Ok(channel)
 }
 
+/// Validates a persisted (or externally loaded) agent state: CA/cert/key consistency,
+/// SPIFFE SAN identity match, and non-expiration.
+pub fn validate_persisted_state(state: &PersistedAgentState) -> Result<(), IdentityError> {
+    // Verify CA cert, client cert chain, and matching client private key via rustls.
+    let _ = build_tls13_client_config(
+        &state.ca_cert_pem,
+        Some((&state.client_cert_pem, &state.client_key_pem)),
+    )?;
+
+    let (_, pem) = parse_x509_pem(&state.client_cert_pem)
+        .map_err(|e| IdentityError::InvalidData(format!("parse client cert PEM: {e}")))?;
+    let (_, cert) = X509Certificate::from_der(&pem.contents)
+        .map_err(|e| IdentityError::InvalidData(format!("parse client cert DER: {e}")))?;
+
+    let not_after = DateTime::from_timestamp(cert.validity().not_after.timestamp(), 0)
+        .ok_or_else(|| IdentityError::InvalidData("invalid client cert notAfter".to_string()))?;
+    if not_after <= Utc::now() {
+        return Err(IdentityError::InvalidData(
+            "persisted client certificate is expired".to_string(),
+        ));
+    }
+
+    let san = cert
+        .subject_alternative_name()
+        .map_err(|e| IdentityError::InvalidData(format!("client cert SAN error: {e}")))?
+        .ok_or_else(|| IdentityError::InvalidData("client cert missing SAN".to_string()))?;
+
+    let mut spiffe_ids = Vec::new();
+    for gn in &san.value.general_names {
+        if let GeneralName::URI(uri) = gn {
+            if uri.starts_with("spiffe://") {
+                let parsed = parse_spiffe_uri(uri)
+                    .map_err(|e| IdentityError::InvalidData(format!("invalid SPIFFE SAN: {e}")))?;
+                spiffe_ids.push(parsed);
+            }
+        }
+    }
+
+    if spiffe_ids.len() != 1 {
+        return Err(IdentityError::InvalidData(format!(
+            "client cert must contain exactly 1 SPIFFE SAN URI, found {}",
+            spiffe_ids.len()
+        )));
+    }
+
+    let spiffe = spiffe_ids[0];
+    if spiffe.org_id != state.identity.org_id || spiffe.agent_id != state.identity.agent_id {
+        return Err(IdentityError::InvalidData(format!(
+            "client cert SPIFFE identity ({}/{}) does not match persisted identity ({}/{})",
+            spiffe.org_id, spiffe.agent_id, state.identity.org_id, state.identity.agent_id
+        )));
+    }
+
+    Ok(())
+}
+
 /// Loads an already-enrolled/external identity or performs token-based CSR enrollment.
 pub async fn ensure_enrolled(
     cfg: &AgentConfig,
     storage: &AgentStorage,
     host_meta: HostMetadata,
 ) -> Result<PersistedAgentState, IdentityError> {
-    if let Some(existing) = storage.load_if_enrolled()? {
+    let storage_clone = storage.clone();
+    if let Some(existing) = tokio::task::spawn_blocking(
+        move || -> Result<Option<PersistedAgentState>, IdentityError> {
+            let loaded = storage_clone.load_if_enrolled()?;
+            if let Some(ref state) = loaded {
+                validate_persisted_state(state)?;
+            }
+            Ok(loaded)
+        },
+    )
+    .await
+    .map_err(|e| IdentityError::InvalidData(format!("state load task panicked: {e}")))??
+    {
         return Ok(existing);
     }
 
     match cfg.enrollment_mode {
-        EnrollmentMode::External => load_external_identity(cfg, storage),
+        EnrollmentMode::External => {
+            let cfg_clone = cfg.clone();
+            let storage_clone = storage.clone();
+            tokio::task::spawn_blocking(move || load_external_identity(&cfg_clone, &storage_clone))
+                .await
+                .map_err(|e| {
+                    IdentityError::InvalidData(format!("external identity load panicked: {e}"))
+                })?
+        }
         EnrollmentMode::Token => {
             let token = cfg
                 .enrollment_token
@@ -191,13 +267,20 @@ pub async fn ensure_enrolled(
                     )
                 })?;
 
-            let ca_cert_pem = std::fs::read(&cfg.ca_cert_path)?;
+            let ca_path = cfg.ca_cert_path.clone();
             let cn = if host_meta.hostname.is_empty() {
-                "aegis-agent"
+                "aegis-agent".to_string()
             } else {
-                &host_meta.hostname
+                host_meta.hostname.clone()
             };
-            let (key_pem, csr_pem) = generate_keypair_and_csr(cn)?;
+            let (ca_cert_pem, key_pem, csr_pem) =
+                tokio::task::spawn_blocking(move || -> Result<_, IdentityError> {
+                    let ca_cert_pem = std::fs::read(&ca_path)?;
+                    let (key_pem, csr_pem) = generate_keypair_and_csr(&cn)?;
+                    Ok((ca_cert_pem, key_pem, csr_pem))
+                })
+                .await
+                .map_err(|e| IdentityError::Keygen(format!("CSR task panicked: {e}")))??;
 
             let channel = connect_tls13_channel(
                 &cfg.server_endpoint,
@@ -240,7 +323,16 @@ pub async fn ensure_enrolled(
                     .collect(),
             };
 
-            storage.save_all(&state)?;
+            let storage_clone = storage.clone();
+            let state_to_save = state.clone();
+            tokio::task::spawn_blocking(move || -> Result<(), IdentityError> {
+                validate_persisted_state(&state_to_save)?;
+                storage_clone.save_all(&state_to_save)?;
+                Ok(())
+            })
+            .await
+            .map_err(|e| IdentityError::InvalidData(format!("save state panicked: {e}")))??;
+
             Ok(state)
         }
     }
@@ -300,6 +392,7 @@ fn load_external_identity(
         ca_cert_pem,
         remediation_public_keys: Vec::new(),
     };
+    validate_persisted_state(&state)?;
     storage.save_all(&state)?;
     Ok(state)
 }
@@ -350,7 +443,11 @@ pub async fn renew_certificate_once(
     current: &PersistedAgentState,
     hostname: &str,
 ) -> Result<PersistedAgentState, IdentityError> {
-    let (new_key_pem, csr_pem) = generate_keypair_and_csr(hostname)?;
+    let hostname_owned = hostname.to_string();
+    let (new_key_pem, csr_pem) =
+        tokio::task::spawn_blocking(move || generate_keypair_and_csr(&hostname_owned))
+            .await
+            .map_err(|e| IdentityError::Keygen(format!("CSR task panicked: {e}")))??;
     let channel = connect_tls13_channel(
         &cfg.server_endpoint,
         cfg.server_domain_override.as_deref(),
@@ -381,7 +478,15 @@ pub async fn renew_certificate_once(
             .collect(),
     };
 
-    storage.save_all(&new_state)?;
+    let storage_clone = storage.clone();
+    let state_to_save = new_state.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), IdentityError> {
+        validate_persisted_state(&state_to_save)?;
+        storage_clone.save_all(&state_to_save)?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| IdentityError::InvalidData(format!("save renewed state panicked: {e}")))??;
     Ok(new_state)
 }
 
@@ -417,7 +522,13 @@ pub fn spawn_renewal_actor(
                 _ = tokio::time::sleep(wait_duration) => {
                     match cfg.enrollment_mode {
                         EnrollmentMode::External => {
-                            if let Ok(reloaded) = load_external_identity(&cfg, &storage) {
+                            let cfg_clone = cfg.clone();
+                            let storage_clone = storage.clone();
+                            if let Ok(Ok(reloaded)) = tokio::task::spawn_blocking(move || {
+                                load_external_identity(&cfg_clone, &storage_clone)
+                            })
+                            .await
+                            {
                                 let _ = state_tx.send(reloaded);
                             }
                             // Check external files periodically rather than busy-looping when near 70%
@@ -526,5 +637,107 @@ mod tests {
 
         let (nb, na) = cert_validity_window_from_pem(cert.pem().as_bytes()).unwrap();
         assert!(na > nb);
+    }
+
+    fn mk_signed_test_state(
+        org_id: Uuid,
+        agent_id: Uuid,
+        san_org: Uuid,
+        san_agent: Uuid,
+        not_before_offset: chrono::Duration,
+        not_after_offset: chrono::Duration,
+    ) -> PersistedAgentState {
+        use aegis_proto::build_spiffe_uri;
+        use rcgen::{Ia5String, SanType};
+
+        let mut ca_params = CertificateParams::default();
+        ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        ca_params.distinguished_name.push(DnType::CommonName, "CA");
+        let ca_key = KeyPair::generate().unwrap();
+        let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+
+        let mut leaf_params = CertificateParams::default();
+        leaf_params.subject_alt_names = vec![SanType::URI(
+            Ia5String::try_from(build_spiffe_uri(san_org, san_agent)).unwrap(),
+        )];
+        let now = Utc::now();
+        let nb = now + not_before_offset;
+        let na = now + not_after_offset;
+        leaf_params.not_before =
+            ::time::OffsetDateTime::from_unix_timestamp(nb.timestamp()).unwrap();
+        leaf_params.not_after =
+            ::time::OffsetDateTime::from_unix_timestamp(na.timestamp()).unwrap();
+
+        let leaf_key = KeyPair::generate().unwrap();
+        let leaf_cert = leaf_params.signed_by(&leaf_key, &ca_cert, &ca_key).unwrap();
+
+        PersistedAgentState {
+            identity: PersistedIdentity {
+                org_id,
+                agent_id,
+                not_after_rfc3339: na.to_rfc3339(),
+            },
+            client_cert_pem: leaf_cert.pem().into_bytes(),
+            client_key_pem: leaf_key.serialize_pem().into_bytes(),
+            ca_cert_pem: ca_cert.pem().into_bytes(),
+            remediation_public_keys: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn validate_persisted_state_accepts_valid_and_rejects_corrupt_mismatched_or_expired() {
+        let org_id = Uuid::new_v4();
+        let agent_id = Uuid::new_v4();
+
+        let valid = mk_signed_test_state(
+            org_id,
+            agent_id,
+            org_id,
+            agent_id,
+            chrono::Duration::minutes(-5),
+            chrono::Duration::days(7),
+        );
+        validate_persisted_state(&valid).expect("valid state passes");
+
+        // Corrupt cert PEM
+        let mut corrupt_cert = valid.clone();
+        corrupt_cert.client_cert_pem = b"NOT A CERT".to_vec();
+        assert!(validate_persisted_state(&corrupt_cert).is_err());
+
+        // Corrupt CA PEM
+        let mut corrupt_ca = valid.clone();
+        corrupt_ca.ca_cert_pem = b"NOT A CA".to_vec();
+        assert!(validate_persisted_state(&corrupt_ca).is_err());
+
+        // Mismatched private key
+        let mut wrong_key = valid.clone();
+        wrong_key.client_key_pem = KeyPair::generate().unwrap().serialize_pem().into_bytes();
+        assert!(validate_persisted_state(&wrong_key).is_err());
+
+        // Mismatched SPIFFE SAN
+        let mismatched = mk_signed_test_state(
+            org_id,
+            agent_id,
+            Uuid::new_v4(),
+            agent_id,
+            chrono::Duration::minutes(-5),
+            chrono::Duration::days(7),
+        );
+        let err = validate_persisted_state(&mismatched).unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("does not match persisted identity"));
+
+        // Expired client certificate
+        let expired = mk_signed_test_state(
+            org_id,
+            agent_id,
+            org_id,
+            agent_id,
+            chrono::Duration::days(-10),
+            chrono::Duration::hours(-1),
+        );
+        let err = validate_persisted_state(&expired).unwrap_err();
+        assert!(err.to_string().contains("expired"));
     }
 }
