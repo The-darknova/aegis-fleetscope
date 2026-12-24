@@ -10,6 +10,7 @@ aegis-database = { workspace = true }
 tokio = { workspace = true }
 async-trait = { workspace = true }
 tonic = { workspace = true }
+async-nats = { workspace = true }
 ed25519-dalek = { workspace = true }
 rcgen = { workspace = true }
 x509-parser = { workspace = true }
@@ -28,3 +29,6 @@ thiserror = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+testcontainers = { workspace = true }
