@@ -150,7 +150,8 @@ pub async fn connect_tls13_channel(
     let tls_cfg = build_tls13_client_config(ca_cert_pem, client_identity)?;
     let connector = TlsConnector::from(tls_cfg);
 
-    let endpoint = Endpoint::from_shared(server_endpoint.to_string())?;
+    let transport_uri = format!("http://{host}:{port}");
+    let endpoint = Endpoint::from_shared(transport_uri)?.origin(uri);
     let channel = endpoint
         .connect_with_connector(service_fn(move |_: Uri| {
             let connector = connector.clone();
