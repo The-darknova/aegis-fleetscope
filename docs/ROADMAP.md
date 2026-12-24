@@ -29,15 +29,15 @@
 
 ---
 
-## Phase 2: PKI/mTLS, Backend Core & NATS JetStream Ingestion
+## Phase 2: PKI/mTLS, Backend Core & NATS JetStream Ingestion (COMPLETE)
 **Goal**: Secure Tonic gRPC server, pluggable CA issuer, and NATS JetStream producer/consumer pipeline.
-- [ ] Implement `CertificateIssuer` trait (`InternalCaIssuer` + `ExternalPkiIssuer` interface) and SPIFFE SAN parser
-- [ ] Implement Ed25519 remediation signer with `kid` support
-- [ ] Programmatically provision JetStream streams (`AEGIS_SCANS`, `AEGIS_REMEDIATIONS`, `AEGIS_CONTROL`, `AEGIS_EVENTS`) on startup
-- [ ] Implement Tonic `AgentService`: `Enroll` (token hash check + CSR sign), `RenewCertificate` (mTLS), `ControlStream` (mTLS bidirectional stream)
-- [ ] Enforce TLS 1.3 mTLS via `rustls` and revocation lookup on connect/renew
-- [ ] Publish incoming `ScanResultChunk` and `RemediationResult` payloads directly to NATS JetStream
-- [ ] Build background worker task (`worker` mode) consuming `AEGIS_SCANS` and verifying chunk SHA-256 trailers
+- [x] Implement `CertificateIssuer` trait (`InternalCaIssuer` + `ExternalPkiIssuer` interface) and SPIFFE SAN parser
+- [x] Implement Ed25519 remediation signer with `kid` support
+- [x] Programmatically provision JetStream streams (`AEGIS_SCANS`, `AEGIS_REMEDIATIONS`, `AEGIS_CONTROL`, `AEGIS_EVENTS`) on startup
+- [x] Implement Tonic `AgentService`: `Enroll` (token hash check + CSR sign), `RenewCertificate` (mTLS), `ControlStream` (mTLS bidirectional stream)
+- [x] Enforce TLS 1.3 mTLS via `rustls` and revocation lookup on connect/renew
+- [x] Publish incoming `ScanResultChunk` and `RemediationResult` payloads directly to NATS JetStream
+- [x] Build background worker task (`worker` mode) consuming `AEGIS_SCANS` and verifying chunk SHA-256 trailers
 
 **Exit Gate**: Integration tests (`testcontainers-rs`) pass for CSR enrollment, mTLS rejection (missing/expired/revoked cert), mismatched cert/payload ID rejection, and chunk publishing -> NATS consumption.
 
