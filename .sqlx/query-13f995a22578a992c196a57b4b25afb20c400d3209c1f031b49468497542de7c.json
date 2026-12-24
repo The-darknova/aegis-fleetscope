@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                INSERT INTO users (\n                    email, display_name, auth_provider, oidc_issuer, oidc_subject, is_active\n                )\n                VALUES ($1, $2, 'oidc', $3, $4, true)\n                RETURNING id\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "13f995a22578a992c196a57b4b25afb20c400d3209c1f031b49468497542de7c"
+}

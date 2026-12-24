@@ -857,7 +857,7 @@ async fn phase5_auth_oidc_rbac_dispatch_and_sse_suite() {
 
     // Admin cannot invite an Owner (403); Owner can invite an Admin (201); Operator=403
     let admin_grant_owner = send_json(
-        http.post(format!("{http_base}/api/v1/orgs/members/invite"))
+        http.post(format!("{http_base}/api/v1/orgs/members"))
             .bearer_auth(&admin_tok),
         &json!({
             "email": "newowner@orga.test",
@@ -869,7 +869,7 @@ async fn phase5_auth_oidc_rbac_dispatch_and_sse_suite() {
     assert_eq!(admin_grant_owner.status(), StatusCode::FORBIDDEN);
 
     let owner_grant_admin = send_json(
-        http.post(format!("{http_base}/api/v1/orgs/members/invite"))
+        http.post(format!("{http_base}/api/v1/orgs/members"))
             .bearer_auth(&owner_access),
         &json!({
             "email": "newadmin@orga.test",
@@ -1040,7 +1040,7 @@ async fn phase5_auth_oidc_rbac_dispatch_and_sse_suite() {
     );
     assert_eq!(
         send_json(
-            http.patch(format!("{http_base}/api/v1/agents/{agent_2_id}/host-group"))
+            http.patch(format!("{http_base}/api/v1/agents/{agent_2_id}"))
                 .bearer_auth(&op_hg1_tok),
             &json!({ "host_group_id": hg_1 }),
         )

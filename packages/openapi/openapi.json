@@ -139,9 +139,7 @@
             "bearer_auth": []
           }
         ]
-      }
-    },
-    "/api/v1/agents/{id}/host-group": {
+      },
       "patch": {
         "tags": [
           "crate::http::routes::fleet"
@@ -308,6 +306,9 @@
               }
             }
           },
+          "403": {
+            "description": "Operator role is not permitted to view org-wide audit logs"
+          },
           "422": {
             "description": "Validation error"
           }
@@ -456,6 +457,9 @@
           },
           "403": {
             "description": "Claims do not map to any org role"
+          },
+          "422": {
+            "description": "Validation error"
           }
         }
       }
@@ -493,6 +497,9 @@
           },
           "404": {
             "description": "Organization not found"
+          },
+          "422": {
+            "description": "Validation error"
           }
         }
       }
@@ -1204,9 +1211,7 @@
             "bearer_auth": []
           }
         ]
-      }
-    },
-    "/api/v1/orgs/members/invite": {
+      },
       "post": {
         "tags": [
           "crate::http::routes::orgs"

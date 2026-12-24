@@ -1,6 +1,7 @@
 use aegis_database::repos::auth::{
-    insert_refresh_token, lookup_user_by_id, lookup_user_for_login, lookup_user_memberships,
-    revoke_refresh_by_hash, rotate_refresh_token, RefreshRotationOutcome, UserMembershipRecord,
+    insert_refresh_token, lookup_org_oidc_config, lookup_refresh_token_owner, lookup_user_by_id,
+    lookup_user_for_login, lookup_user_memberships, revoke_refresh_family, rotate_refresh_token,
+    RefreshRotationOutcome, UserMembershipRecord,
 };
 use aegis_database::repos::fleet::{insert_audit_log, NewAuditLog};
 use aegis_database::{ActorType, OrgRole, PgPool, TenantContext};
@@ -126,6 +127,50 @@ pub async fn issue_session_for_membership(
     })
 }
 
+async fn audit_auth_failure(
+    pool: &PgPool,
+    org_id: Uuid,
+    actor_id: Option<Uuid>,
+    action: &str,
+    resource_type: &str,
+    resource_id: &str,
+    reason: &str,
+) {
+    let ctx = TenantContext::for_system(org_id);
+    let _ = insert_audit_log(
+        pool,
+        &ctx,
+        &NewAuditLog {
+            org_id,
+            actor_type: ActorType::User,
+            actor_id,
+            action,
+            resource_type,
+            resource_id,
+            outcome: "denied",
+            ip_address: None,
+            metadata: serde_json::json!({ "reason": reason }),
+        },
+    )
+    .await;
+}
+
+async fn resolve_failure_org_id(
+    pool: &PgPool,
+    memberships: &[UserMembershipRecord],
+    org_slug: Option<&str>,
+) -> Option<Uuid> {
+    if let Some(slug) = org_slug {
+        if let Some(m) = memberships.iter().find(|m| m.org_slug == slug) {
+            return Some(m.org_id);
+        }
+        if let Ok(Some(org)) = lookup_org_oidc_config(pool, slug).await {
+            return Some(org.org_id);
+        }
+    }
+    memberships.first().map(|m| m.org_id)
+}
+
 pub async fn login_local(
     pool: &PgPool,
     jwt: &JwtManager,
@@ -135,18 +180,59 @@ pub async fn login_local(
 ) -> Result<IssuedSessionTokens, BackendError> {
     let canonical_email = email.trim().to_ascii_lowercase();
     let Some(user) = lookup_user_for_login(pool, &canonical_email).await? else {
+        if let Some(slug) = org_slug {
+            if let Ok(Some(org)) = lookup_org_oidc_config(pool, slug).await {
+                audit_auth_failure(
+                    pool,
+                    org.org_id,
+                    None,
+                    "auth.login_failed",
+                    "session",
+                    &canonical_email,
+                    "unknown_user",
+                )
+                .await;
+            }
+        }
         return Err(BackendError::Unauthorized(
             "invalid email or password".to_string(),
         ));
     };
 
+    let memberships = lookup_user_memberships(pool, user.user_id).await?;
+    let failure_org_id = resolve_failure_org_id(pool, &memberships, org_slug).await;
+
     if !user.is_active || user.auth_provider != "local" {
+        if let Some(org_id) = failure_org_id {
+            audit_auth_failure(
+                pool,
+                org_id,
+                Some(user.user_id),
+                "auth.login_failed",
+                "session",
+                &canonical_email,
+                "inactive_or_non_local_account",
+            )
+            .await;
+        }
         return Err(BackendError::Unauthorized(
             "invalid email or password".to_string(),
         ));
     }
 
     let Some(phc) = user.password_hash else {
+        if let Some(org_id) = failure_org_id {
+            audit_auth_failure(
+                pool,
+                org_id,
+                Some(user.user_id),
+                "auth.login_failed",
+                "session",
+                &canonical_email,
+                "missing_password_hash",
+            )
+            .await;
+        }
         return Err(BackendError::Unauthorized(
             "invalid email or password".to_string(),
         ));
@@ -154,13 +240,41 @@ pub async fn login_local(
 
     let valid = verify_password(password.to_string(), phc).await?;
     if !valid {
+        if let Some(org_id) = failure_org_id {
+            audit_auth_failure(
+                pool,
+                org_id,
+                Some(user.user_id),
+                "auth.login_failed",
+                "session",
+                &canonical_email,
+                "invalid_password",
+            )
+            .await;
+        }
         return Err(BackendError::Unauthorized(
             "invalid email or password".to_string(),
         ));
     }
 
-    let memberships = lookup_user_memberships(pool, user.user_id).await?;
-    let selected = select_membership(memberships, org_slug)?;
+    let selected = match select_membership(memberships, org_slug) {
+        Ok(m) => m,
+        Err(err) => {
+            if let Some(org_id) = failure_org_id {
+                audit_auth_failure(
+                    pool,
+                    org_id,
+                    Some(user.user_id),
+                    "auth.login_failed",
+                    "session",
+                    &canonical_email,
+                    "disallowed_organization",
+                )
+                .await;
+            }
+            return Err(err);
+        }
+    };
 
     issue_session_for_membership(pool, jwt, user.user_id, &selected, "auth.login_local").await
 }
@@ -181,31 +295,41 @@ pub async fn refresh_session(
     let new_expires_at = Utc::now() + Duration::days(REFRESH_TOKEN_TTL_DAYS);
 
     match rotate_refresh_token(pool, &old_hash, &new_hash, new_expires_at).await? {
-        RefreshRotationOutcome::NotFound | RefreshRotationOutcome::Expired => Err(
-            BackendError::Unauthorized("invalid or expired refresh token".to_string()),
-        ),
+        RefreshRotationOutcome::NotFound => Err(BackendError::Unauthorized(
+            "invalid or expired refresh token".to_string(),
+        )),
+        RefreshRotationOutcome::Expired {
+            user_id,
+            org_id,
+            family_id,
+        } => {
+            audit_auth_failure(
+                pool,
+                org_id,
+                Some(user_id),
+                "auth.refresh_failed",
+                "session_family",
+                &family_id.to_string(),
+                "refresh_token_expired",
+            )
+            .await;
+            Err(BackendError::Unauthorized(
+                "invalid or expired refresh token".to_string(),
+            ))
+        }
         RefreshRotationOutcome::Reused {
             user_id,
             org_id,
             family_id,
         } => {
-            let ctx = TenantContext::for_system(org_id);
-            let _ = insert_audit_log(
+            audit_auth_failure(
                 pool,
-                &ctx,
-                &NewAuditLog {
-                    org_id,
-                    actor_type: ActorType::User,
-                    actor_id: Some(user_id),
-                    action: "auth.refresh_reuse_detected",
-                    resource_type: "session_family",
-                    resource_id: &family_id.to_string(),
-                    outcome: "denied",
-                    ip_address: None,
-                    metadata: serde_json::json!({
-                        "reason": "already-rotated refresh token presented; family revoked"
-                    }),
-                },
+                org_id,
+                Some(user_id),
+                "auth.refresh_reuse_detected",
+                "session_family",
+                &family_id.to_string(),
+                "already-rotated refresh token presented; family revoked",
             )
             .await;
             Err(BackendError::Unauthorized(
@@ -215,28 +339,55 @@ pub async fn refresh_session(
         RefreshRotationOutcome::Rotated {
             user_id,
             org_id,
-            family_id: _,
+            family_id,
         } => {
             let Some(user) = lookup_user_by_id(pool, user_id).await? else {
+                audit_auth_failure(
+                    pool,
+                    org_id,
+                    Some(user_id),
+                    "auth.refresh_failed",
+                    "session_family",
+                    &family_id.to_string(),
+                    "user_not_found",
+                )
+                .await;
                 return Err(BackendError::Unauthorized(
                     "user no longer exists".to_string(),
                 ));
             };
             if !user.is_active {
+                audit_auth_failure(
+                    pool,
+                    org_id,
+                    Some(user_id),
+                    "auth.refresh_failed",
+                    "session_family",
+                    &family_id.to_string(),
+                    "user_disabled",
+                )
+                .await;
                 return Err(BackendError::Unauthorized(
                     "user account is disabled".to_string(),
                 ));
             }
 
             let memberships = lookup_user_memberships(pool, user_id).await?;
-            let membership = memberships
-                .into_iter()
-                .find(|m| m.org_id == org_id)
-                .ok_or_else(|| {
-                    BackendError::Forbidden(
-                        "user is no longer a member of the active organization".to_string(),
-                    )
-                })?;
+            let Some(membership) = memberships.into_iter().find(|m| m.org_id == org_id) else {
+                audit_auth_failure(
+                    pool,
+                    org_id,
+                    Some(user_id),
+                    "auth.refresh_failed",
+                    "session_family",
+                    &family_id.to_string(),
+                    "membership_removed",
+                )
+                .await;
+                return Err(BackendError::Forbidden(
+                    "user is no longer a member of the active organization".to_string(),
+                ));
+            };
 
             let (access_token, _) = jwt.issue_access_token(
                 user_id,
@@ -258,30 +409,58 @@ pub async fn refresh_session(
     }
 }
 
-pub async fn logout_session(pool: &PgPool, raw_refresh_token: &str) -> Result<(), BackendError> {
+pub async fn logout_session(
+    pool: &PgPool,
+    caller_user_id: Uuid,
+    caller_org_id: Uuid,
+    raw_refresh_token: &str,
+) -> Result<(), BackendError> {
     if raw_refresh_token.trim().is_empty() {
-        return Ok(());
+        return Err(BackendError::Validation(
+            "refresh_token must not be empty".to_string(),
+        ));
     }
     let hash = hash_refresh_token(raw_refresh_token);
-    if let Some((user_id, org_id, family_id)) = revoke_refresh_by_hash(pool, &hash).await? {
-        let ctx = TenantContext::for_system(org_id);
-        let _ = insert_audit_log(
+    let Some((user_id, org_id, family_id)) = lookup_refresh_token_owner(pool, &hash).await? else {
+        return Err(BackendError::NotFound(
+            "refresh token not found".to_string(),
+        ));
+    };
+
+    if user_id != caller_user_id || org_id != caller_org_id {
+        audit_auth_failure(
             pool,
-            &ctx,
-            &NewAuditLog {
-                org_id,
-                actor_type: ActorType::User,
-                actor_id: Some(user_id),
-                action: "auth.logout",
-                resource_type: "session_family",
-                resource_id: &family_id.to_string(),
-                outcome: "success",
-                ip_address: None,
-                metadata: serde_json::json!({}),
-            },
+            caller_org_id,
+            Some(caller_user_id),
+            "auth.logout_denied",
+            "session_family",
+            &family_id.to_string(),
+            "cross_user_or_cross_org_logout_attempt",
         )
         .await;
+        return Err(BackendError::Forbidden(
+            "cannot revoke refresh token owned by another user or organization".to_string(),
+        ));
     }
+
+    revoke_refresh_family(pool, family_id).await?;
+    let ctx = TenantContext::for_system(org_id);
+    let _ = insert_audit_log(
+        pool,
+        &ctx,
+        &NewAuditLog {
+            org_id,
+            actor_type: ActorType::User,
+            actor_id: Some(user_id),
+            action: "auth.logout",
+            resource_type: "session_family",
+            resource_id: &family_id.to_string(),
+            outcome: "success",
+            ip_address: None,
+            metadata: serde_json::json!({}),
+        },
+    )
+    .await;
     Ok(())
 }
 

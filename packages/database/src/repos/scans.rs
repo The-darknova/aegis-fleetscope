@@ -636,7 +636,7 @@ pub async fn create_scan_job(
 
             let policy = sqlx::query!(
                 r#"
-                SELECT id, engine, target_type, profile_id, content_ref, content_sha256, is_enabled
+                SELECT id, engine, target_type, profile_id, content_ref, content_sha256, host_group_ids, is_enabled
                 FROM policies
                 WHERE org_id = $1 AND id = $2
                 LIMIT 1
@@ -651,6 +651,16 @@ pub async fn create_scan_job(
             if !policy.is_enabled {
                 return Err(DatabaseError::Forbidden(
                     "cannot schedule scan for disabled policy".to_string(),
+                ));
+            }
+
+            if !policy.host_group_ids.is_empty()
+                && !agent
+                    .host_group_id
+                    .is_some_and(|hg| policy.host_group_ids.contains(&hg))
+            {
+                return Err(DatabaseError::Validation(
+                    "agent host group is not targeted by the selected policy".to_string(),
                 ));
             }
 

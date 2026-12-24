@@ -90,12 +90,18 @@ pub async fn post_refresh(
     )
 )]
 pub async fn post_logout(
-    _auth: AuthSession,
+    auth: AuthSession,
     State(state): State<AppState>,
     Json(body): Json<LogoutRequest>,
 ) -> Result<StatusCode, BackendError> {
     validate_dto(&body)?;
-    logout_session(&state.pool, &body.refresh_token).await?;
+    logout_session(
+        &state.pool,
+        auth.user_id,
+        auth.tenant.org_id,
+        &body.refresh_token,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -135,13 +141,15 @@ pub async fn get_auth_me(
     responses(
         (status = 200, description = "OIDC PKCE authorization URL", body = OidcStartResponse),
         (status = 400, description = "OIDC discovery or configuration error"),
-        (status = 404, description = "Organization not found")
+        (status = 404, description = "Organization not found"),
+        (status = 422, description = "Validation error")
     )
 )]
 pub async fn get_oidc_start(
     State(state): State<AppState>,
     Query(query): Query<OidcStartQuery>,
 ) -> Result<Json<OidcStartResponse>, BackendError> {
+    validate_dto(&query)?;
     let (authorization_url, csrf_state) = start_oidc_login(
         &state.pool,
         &state.oidc_states,
@@ -165,13 +173,15 @@ pub async fn get_oidc_start(
     responses(
         (status = 200, description = "OIDC login succeeded", body = AuthTokenResponse),
         (status = 401, description = "Invalid state, PKCE, or ID token"),
-        (status = 403, description = "Claims do not map to any org role")
+        (status = 403, description = "Claims do not map to any org role"),
+        (status = 422, description = "Validation error")
     )
 )]
 pub async fn get_oidc_callback(
     State(state): State<AppState>,
     Query(query): Query<OidcCallbackQuery>,
 ) -> Result<Json<AuthTokenResponse>, BackendError> {
+    validate_dto(&query)?;
     let tokens = complete_oidc_login(
         &state.pool,
         &state.jwt,

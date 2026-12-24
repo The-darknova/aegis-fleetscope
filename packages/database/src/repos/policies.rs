@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 use crate::error::Result;
 use crate::repos::fleet::{insert_audit_log_tx, json_empty, json_obj, NewAuditLog};
+use crate::repos::orgs::ensure_host_groups_exist_tx;
 use crate::tenant::{with_tenant_tx, ActorType, TenantContext};
 
 #[derive(Debug, Clone)]
@@ -151,6 +152,7 @@ pub async fn create_policy(
 
     with_tenant_tx(pool, ctx, move |tx| {
         Box::pin(async move {
+            ensure_host_groups_exist_tx(tx, org_id, &host_group_ids).await?;
             let row = sqlx::query!(
                 r#"
                 INSERT INTO policies (
@@ -234,6 +236,9 @@ pub async fn update_policy(
 
     with_tenant_tx(pool, ctx, move |tx| {
         Box::pin(async move {
+            if let Some(ref ids) = host_group_ids {
+                ensure_host_groups_exist_tx(tx, org_id, ids).await?;
+            }
             let row = sqlx::query!(
                 r#"
                 UPDATE policies

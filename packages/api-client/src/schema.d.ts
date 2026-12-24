@@ -33,22 +33,6 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/agents/{id}/host-group": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
         patch: operations["patch_agent_host_group"];
         trace?: never;
     };
@@ -348,22 +332,6 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_org_members"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/members/invite": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
         put?: never;
         post: operations["post_invite_member"];
         delete?: never;
@@ -1084,6 +1052,13 @@ export interface operations {
                     "application/json": components["schemas"]["PaginatedAuditLogsResponse"];
                 };
             };
+            /** @description Operator role is not permitted to view org-wide audit logs */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation error */
             422: {
                 headers: {
@@ -1224,6 +1199,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     get_oidc_start: {
@@ -1256,6 +1238,13 @@ export interface operations {
             };
             /** @description Organization not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1,11 +1,42 @@
 use chrono::{DateTime, Utc};
 use sqlx::types::JsonValue;
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::error::{DatabaseError, Result};
 use crate::repos::fleet::{insert_audit_log_tx, json_empty, json_obj, NewAuditLog};
 use crate::tenant::{with_tenant_tx, ActorType, OrgRole, TenantContext};
+
+pub(crate) async fn ensure_host_groups_exist_tx(
+    tx: &mut Transaction<'static, Postgres>,
+    org_id: Uuid,
+    ids: &[Uuid],
+) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut unique = ids.to_vec();
+    unique.sort_unstable();
+    unique.dedup();
+    let count = sqlx::query_scalar!(
+        r#"
+        SELECT count(*) AS "count!"
+        FROM host_groups
+        WHERE org_id = $1 AND id = ANY($2)
+        "#,
+        org_id,
+        &unique,
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+
+    if count as usize != unique.len() {
+        return Err(DatabaseError::Validation(
+            "one or more host_group_ids do not exist in organization".to_string(),
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone)]
 pub struct OrganizationRow {
@@ -236,6 +267,14 @@ pub async fn invite_org_member(
     let actor_id = ctx.actor_id;
     let host_groups = allowed_host_group_ids.to_vec();
 
+    if !host_groups.is_empty() {
+        let hg_check = host_groups.clone();
+        with_tenant_tx(pool, ctx, move |tx| {
+            Box::pin(async move { ensure_host_groups_exist_tx(tx, org_id, &hg_check).await })
+        })
+        .await?;
+    }
+
     // Upsert/lookup global user identity first.
     let user_row = sqlx::query!(
         r#"
@@ -316,6 +355,9 @@ pub async fn update_org_member(
 
     with_tenant_tx(pool, ctx, move |tx| {
         Box::pin(async move {
+            if let Some(ref ids) = allowed_host_group_ids {
+                ensure_host_groups_exist_tx(tx, org_id, ids).await?;
+            }
             let updated = sqlx::query!(
                 r#"
                 UPDATE org_memberships

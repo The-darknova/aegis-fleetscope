@@ -43,10 +43,9 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/orgs/current",
             get(routes::orgs::get_org_current).patch(routes::orgs::patch_org_current),
         )
-        .route("/api/v1/orgs/members", get(routes::orgs::get_org_members))
         .route(
-            "/api/v1/orgs/members/invite",
-            post(routes::orgs::post_invite_member),
+            "/api/v1/orgs/members",
+            get(routes::orgs::get_org_members).post(routes::orgs::post_invite_member),
         )
         .route(
             "/api/v1/orgs/members/{id}",
@@ -69,10 +68,9 @@ pub fn build_router(state: AppState) -> Router {
             delete(routes::fleet::delete_enrollment_token),
         )
         .route("/api/v1/agents", get(routes::fleet::get_agents))
-        .route("/api/v1/agents/{id}", get(routes::fleet::get_agent_by_id))
         .route(
-            "/api/v1/agents/{id}/host-group",
-            patch(routes::fleet::patch_agent_host_group),
+            "/api/v1/agents/{id}",
+            get(routes::fleet::get_agent_by_id).patch(routes::fleet::patch_agent_host_group),
         )
         .route(
             "/api/v1/agents/{id}/revoke",
@@ -163,7 +161,6 @@ mod tests {
             "/api/v1/auth/me",
             "/api/v1/orgs/current",
             "/api/v1/orgs/members",
-            "/api/v1/orgs/members/invite",
             "/api/v1/orgs/members/{id}",
             "/api/v1/host-groups",
             "/api/v1/host-groups/{id}",
@@ -171,7 +168,6 @@ mod tests {
             "/api/v1/enrollment-tokens/{id}",
             "/api/v1/agents",
             "/api/v1/agents/{id}",
-            "/api/v1/agents/{id}/host-group",
             "/api/v1/agents/{id}/revoke",
             "/api/v1/policies",
             "/api/v1/policies/{id}",
@@ -213,6 +209,7 @@ mod tests {
         assert_eq!(unauth_resp.status(), StatusCode::UNAUTHORIZED);
 
         let invalid_policy_resp = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
@@ -228,6 +225,79 @@ mod tests {
             .unwrap();
         assert_eq!(
             invalid_policy_resp.status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let empty_oidc_start_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/auth/oidc/start?org_slug=")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            empty_oidc_start_resp.status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let empty_oidc_cb_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/auth/oidc/callback?code=&state=")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            empty_oidc_cb_resp.status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let state2 = test_state();
+        let (operator_token, _) = state2
+            .jwt
+            .issue_access_token(Uuid::new_v4(), Uuid::new_v4(), OrgRole::Operator, vec![])
+            .unwrap();
+        let (owner_token, _) = state2
+            .jwt
+            .issue_access_token(Uuid::new_v4(), Uuid::new_v4(), OrgRole::Owner, vec![])
+            .unwrap();
+        let app2 = build_router(state2);
+
+        let operator_audit_resp = app2
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/audit-logs")
+                    .header("authorization", format!("Bearer {operator_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(operator_audit_resp.status(), StatusCode::FORBIDDEN);
+
+        let invalid_oidc_cfg_resp = app2
+            .oneshot(
+                Request::builder()
+                    .method("PATCH")
+                    .uri("/api/v1/orgs/current")
+                    .header("authorization", format!("Bearer {owner_token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"oidc_config":{"issuer_url":"not-a-url","client_id":""}}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            invalid_oidc_cfg_resp.status(),
             StatusCode::UNPROCESSABLE_ENTITY
         );
     }

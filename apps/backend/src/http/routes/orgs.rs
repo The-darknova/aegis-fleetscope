@@ -12,6 +12,7 @@ use axum::Json;
 use uuid::Uuid;
 
 use crate::auth::extractors::RequireRole;
+use crate::auth::oidc::validate_oidc_org_config;
 use crate::auth::rbac::{ensure_can_manage_member_role, Admin, Auditor, Owner};
 use crate::crypto::password::hash_password;
 use crate::error::BackendError;
@@ -102,6 +103,9 @@ pub async fn patch_org_current(
     Json(body): Json<UpdateOrganizationRequest>,
 ) -> Result<Json<OrganizationResponse>, BackendError> {
     validate_dto(&body)?;
+    if let Some(ref oidc_raw) = body.oidc_config {
+        validate_oidc_org_config(oidc_raw)?;
+    }
     let updated = update_current_org(
         &state.pool,
         auth.tenant(),
@@ -134,7 +138,7 @@ pub async fn get_org_members(
 
 #[utoipa::path(
     post,
-    path = "/api/v1/orgs/members/invite",
+    path = "/api/v1/orgs/members",
     security(("bearer_auth" = [])),
     request_body = InviteMemberRequest,
     responses(

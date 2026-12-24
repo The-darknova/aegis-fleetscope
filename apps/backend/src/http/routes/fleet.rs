@@ -242,7 +242,7 @@ pub async fn get_agent_by_id(
 
 #[utoipa::path(
     patch,
-    path = "/api/v1/agents/{id}/host-group",
+    path = "/api/v1/agents/{id}",
     security(("bearer_auth" = [])),
     params(("id" = Uuid, Path, description = "Agent ID")),
     request_body = ReassignHostGroupRequest,

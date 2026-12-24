@@ -24,4 +24,7 @@ pub enum DatabaseError {
 
     #[error("not found: {0}")]
     NotFound(String),
+
+    #[error("validation error: {0}")]
+    Validation(String),
 }

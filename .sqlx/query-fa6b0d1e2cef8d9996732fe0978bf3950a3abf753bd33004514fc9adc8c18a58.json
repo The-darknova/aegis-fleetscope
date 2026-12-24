@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                SELECT id, engine, target_type, profile_id, content_ref, content_sha256, is_enabled\n                FROM policies\n                WHERE org_id = $1 AND id = $2\n                LIMIT 1\n                ",
+  "query": "\n                SELECT id, engine, target_type, profile_id, content_ref, content_sha256, host_group_ids, is_enabled\n                FROM policies\n                WHERE org_id = $1 AND id = $2\n                LIMIT 1\n                ",
   "describe": {
     "columns": [
       {
@@ -35,6 +35,11 @@
       },
       {
         "ordinal": 6,
+        "name": "host_group_ids",
+        "type_info": "UuidArray"
+      },
+      {
+        "ordinal": 7,
         "name": "is_enabled",
         "type_info": "Bool"
       }
@@ -52,8 +57,9 @@
       false,
       false,
       true,
+      false,
       false
     ]
   },
-  "hash": "fc670c710f5ee43bd5c7b7e4785c1a122e24a7a86ab5a4e07cfc0fac74af5803"
+  "hash": "fa6b0d1e2cef8d9996732fe0978bf3950a3abf753bd33004514fc9adc8c18a58"
 }

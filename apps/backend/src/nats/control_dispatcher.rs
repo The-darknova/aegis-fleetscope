@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::error::BackendError;
 use crate::grpc::ActiveControlStreams;
-use crate::nats::subjects::agent_commands;
+use crate::nats::subjects::{agent_commands, SUBJECT_CONTROL_PATTERN};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -99,7 +99,7 @@ pub async fn spawn_control_dispatcher(
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<JoinHandle<()>, BackendError> {
     let mut sub = nats_client
-        .subscribe("aegis.org.*.agents.*.commands")
+        .subscribe(SUBJECT_CONTROL_PATTERN)
         .await
         .map_err(|e| {
             BackendError::Nats(format!(

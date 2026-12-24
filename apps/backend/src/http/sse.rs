@@ -16,6 +16,7 @@ use crate::auth::extractors::RequireRole;
 use crate::auth::rbac::Auditor;
 use crate::error::BackendError;
 use crate::http::AppState;
+use crate::nats::SUBJECT_EVENTS_PATTERN;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SseEventData {
@@ -134,7 +135,7 @@ pub async fn spawn_nats_sse_bridge(
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<JoinHandle<()>, BackendError> {
     let mut sub = nats_client
-        .subscribe("aegis.org.*.events.>")
+        .subscribe(SUBJECT_EVENTS_PATTERN)
         .await
         .map_err(|e| BackendError::Nats(format!("failed to subscribe to SSE event bridge: {e}")))?;
 

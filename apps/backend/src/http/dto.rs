@@ -77,8 +77,9 @@ pub struct AuthMeResponse {
     pub host_groups: Vec<Uuid>,
 }
 
-#[derive(Debug, Deserialize, IntoParams, ToSchema)]
+#[derive(Debug, Deserialize, Validate, IntoParams, ToSchema)]
 pub struct OidcStartQuery {
+    #[validate(length(min = 1, max = 128))]
     pub org_slug: String,
 }
 
@@ -88,9 +89,11 @@ pub struct OidcStartResponse {
     pub state: String,
 }
 
-#[derive(Debug, Deserialize, IntoParams, ToSchema)]
+#[derive(Debug, Deserialize, Validate, IntoParams, ToSchema)]
 pub struct OidcCallbackQuery {
+    #[validate(length(min = 1, max = 2048))]
     pub code: String,
+    #[validate(length(min = 1, max = 512))]
     pub state: String,
 }
 

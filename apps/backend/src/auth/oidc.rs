@@ -5,7 +5,8 @@ use std::sync::Arc;
 use aegis_database::repos::auth::{
     lookup_org_oidc_config, lookup_user_for_login, upsert_oidc_user_and_membership,
 };
-use aegis_database::{OrgRole, PgPool};
+use aegis_database::repos::fleet::{insert_audit_log, NewAuditLog};
+use aegis_database::{ActorType, OrgRole, PgPool, TenantContext};
 use chrono::{DateTime, Duration, Utc};
 use openidconnect::core::{
     CoreAuthenticationFlow, CoreClient, CoreGenderClaim, CoreJweContentEncryptionAlgorithm,
@@ -251,6 +252,83 @@ pub async fn start_oidc_login(
     Ok((auth_url.to_string(), state_secret))
 }
 
+pub fn validate_oidc_org_config(raw: &serde_json::Value) -> Result<OidcOrgConfig, BackendError> {
+    let cfg: OidcOrgConfig = serde_json::from_value(raw.clone())
+        .map_err(|e| BackendError::Validation(format!("invalid oidc_config schema: {e}")))?;
+
+    if cfg.issuer_url.trim().is_empty() {
+        return Err(BackendError::Validation(
+            "oidc_config.issuer_url must not be empty".to_string(),
+        ));
+    }
+    let parsed_issuer = IssuerUrl::new(cfg.issuer_url.clone())
+        .map_err(|e| BackendError::Validation(format!("invalid oidc_config.issuer_url: {e}")))?;
+    if !matches!(parsed_issuer.url().scheme(), "https" | "http") {
+        return Err(BackendError::Validation(
+            "oidc_config.issuer_url must use http or https scheme".to_string(),
+        ));
+    }
+
+    if cfg.client_id.trim().is_empty() {
+        return Err(BackendError::Validation(
+            "oidc_config.client_id must not be empty".to_string(),
+        ));
+    }
+
+    if let Some(ref redirect) = cfg.redirect_url {
+        RedirectUrl::new(redirect.clone()).map_err(|e| {
+            BackendError::Validation(format!("invalid oidc_config.redirect_url: {e}"))
+        })?;
+    }
+
+    for (claim_val, role_str) in &cfg.role_map {
+        if claim_val.trim().is_empty() {
+            return Err(BackendError::Validation(
+                "oidc_config.role_map keys must not be empty".to_string(),
+            ));
+        }
+        OrgRole::from_str(role_str).map_err(|_| {
+            BackendError::Validation(format!("invalid role '{role_str}' in oidc_config.role_map"))
+        })?;
+    }
+
+    if let Some(ref default_role) = cfg.default_role {
+        OrgRole::from_str(default_role).map_err(|_| {
+            BackendError::Validation(format!(
+                "invalid default_role '{default_role}' in oidc_config"
+            ))
+        })?;
+    }
+
+    Ok(cfg)
+}
+
+async fn audit_oidc_failure(
+    pool: &PgPool,
+    org_id: Uuid,
+    actor_id: Option<Uuid>,
+    subject_or_email: &str,
+    reason: &str,
+) {
+    let ctx = TenantContext::for_system(org_id);
+    let _ = insert_audit_log(
+        pool,
+        &ctx,
+        &NewAuditLog {
+            org_id,
+            actor_type: ActorType::User,
+            actor_id,
+            action: "auth.oidc_failed",
+            resource_type: "oidc_session",
+            resource_id: subject_or_email,
+            outcome: "denied",
+            ip_address: None,
+            metadata: serde_json::json!({ "reason": reason }),
+        },
+    )
+    .await;
+}
+
 pub async fn complete_oidc_login(
     pool: &PgPool,
     jwt: &JwtManager,
@@ -259,7 +337,7 @@ pub async fn complete_oidc_login(
     state: &str,
 ) -> Result<IssuedSessionTokens, BackendError> {
     if code.trim().is_empty() || state.trim().is_empty() {
-        return Err(BackendError::BadRequest(
+        return Err(BackendError::Validation(
             "code and state query parameters are required".to_string(),
         ));
     }
@@ -267,34 +345,80 @@ pub async fn complete_oidc_login(
     let pending = state_store.take(state).await?;
     let http_client = build_oidc_http_client()?;
 
-    let issuer = IssuerUrl::new(pending.config.issuer_url.clone())
-        .map_err(|e| BackendError::BadRequest(format!("invalid OIDC issuer_url: {e}")))?;
+    let issuer = match IssuerUrl::new(pending.config.issuer_url.clone()) {
+        Ok(i) => i,
+        Err(e) => {
+            audit_oidc_failure(pool, pending.org_id, None, state, "invalid_issuer_url").await;
+            return Err(BackendError::BadRequest(format!(
+                "invalid OIDC issuer_url: {e}"
+            )));
+        }
+    };
 
-    let metadata = CoreProviderMetadata::discover_async(issuer, &http_client)
-        .await
-        .map_err(|e| BackendError::BadRequest(format!("OIDC discovery failed: {e}")))?;
+    let metadata = match CoreProviderMetadata::discover_async(issuer, &http_client).await {
+        Ok(m) => m,
+        Err(e) => {
+            audit_oidc_failure(pool, pending.org_id, None, state, "discovery_failed").await;
+            return Err(BackendError::BadRequest(format!(
+                "OIDC discovery failed: {e}"
+            )));
+        }
+    };
+
+    let redirect = match RedirectUrl::new(pending.redirect_url.clone()) {
+        Ok(r) => r,
+        Err(e) => {
+            audit_oidc_failure(pool, pending.org_id, None, state, "invalid_redirect_url").await;
+            return Err(BackendError::BadRequest(format!(
+                "invalid OIDC redirect_url: {e}"
+            )));
+        }
+    };
 
     let client = CoreClient::from_provider_metadata(
         metadata,
         ClientId::new(pending.config.client_id.clone()),
         pending.config.client_secret.clone().map(ClientSecret::new),
     )
-    .set_redirect_uri(
-        RedirectUrl::new(pending.redirect_url.clone())
-            .map_err(|e| BackendError::BadRequest(format!("invalid OIDC redirect_url: {e}")))?,
-    );
+    .set_redirect_uri(redirect);
 
-    let token_response = client
-        .exchange_code(AuthorizationCode::new(code.to_string()))
-        .map_err(|e| BackendError::Unauthorized(format!("OIDC token endpoint config error: {e}")))?
+    let exchange_req = match client.exchange_code(AuthorizationCode::new(code.to_string())) {
+        Ok(req) => req,
+        Err(e) => {
+            audit_oidc_failure(
+                pool,
+                pending.org_id,
+                None,
+                state,
+                "token_endpoint_config_error",
+            )
+            .await;
+            return Err(BackendError::Unauthorized(format!(
+                "OIDC token endpoint config error: {e}"
+            )));
+        }
+    };
+
+    let token_response = match exchange_req
         .set_pkce_verifier(PkceCodeVerifier::new(pending.pkce_verifier))
         .request_async(&http_client)
         .await
-        .map_err(|e| BackendError::Unauthorized(format!("OIDC code exchange failed: {e}")))?;
+    {
+        Ok(resp) => resp,
+        Err(e) => {
+            audit_oidc_failure(pool, pending.org_id, None, state, "code_exchange_failed").await;
+            return Err(BackendError::Unauthorized(format!(
+                "OIDC code exchange failed: {e}"
+            )));
+        }
+    };
 
-    let id_token_raw = token_response.id_token().ok_or_else(|| {
-        BackendError::Unauthorized("OIDC provider did not return an id_token".to_string())
-    })?;
+    let Some(id_token_raw) = token_response.id_token() else {
+        audit_oidc_failure(pool, pending.org_id, None, state, "missing_id_token").await;
+        return Err(BackendError::Unauthorized(
+            "OIDC provider did not return an id_token".to_string(),
+        ));
+    };
 
     // Re-parse id_token with DynamicClaims so custom groups/roles claims are accessible after verification.
     let serialized_jwt = id_token_raw.to_string();
@@ -303,23 +427,53 @@ pub async fn complete_oidc_login(
         CoreGenderClaim,
         CoreJweContentEncryptionAlgorithm,
         CoreJwsSigningAlgorithm,
-    > = serde_json::from_value(serde_json::Value::String(serialized_jwt))
-        .map_err(|e| BackendError::Unauthorized(format!("malformed OIDC id_token: {e}")))?;
+    > = match serde_json::from_value(serde_json::Value::String(serialized_jwt)) {
+        Ok(tok) => tok,
+        Err(e) => {
+            audit_oidc_failure(pool, pending.org_id, None, state, "malformed_id_token").await;
+            return Err(BackendError::Unauthorized(format!(
+                "malformed OIDC id_token: {e}"
+            )));
+        }
+    };
 
     let verifier = client.id_token_verifier();
-    let claims: &AegisIdTokenClaims = typed_id_token
-        .claims(&verifier, &Nonce::new(pending.nonce))
-        .map_err(|e| {
-            BackendError::Unauthorized(format!("OIDC id_token verification failed: {e}"))
-        })?;
+    let claims: &AegisIdTokenClaims =
+        match typed_id_token.claims(&verifier, &Nonce::new(pending.nonce)) {
+            Ok(c) => c,
+            Err(e) => {
+                audit_oidc_failure(
+                    pool,
+                    pending.org_id,
+                    None,
+                    state,
+                    "id_token_verification_failed",
+                )
+                .await;
+                return Err(BackendError::Unauthorized(format!(
+                    "OIDC id_token verification failed: {e}"
+                )));
+            }
+        };
 
     let subject = claims.subject().as_str().to_string();
-    let email = claims
+    let Some(email) = claims
         .email()
         .map(|e| e.as_str().trim().to_ascii_lowercase())
-        .ok_or_else(|| {
-            BackendError::Unauthorized("OIDC id_token missing required email claim".to_string())
-        })?;
+    else {
+        audit_oidc_failure(pool, pending.org_id, None, &subject, "missing_email_claim").await;
+        return Err(BackendError::Unauthorized(
+            "OIDC id_token missing required email claim".to_string(),
+        ));
+    };
+
+    if claims.email_verified() != Some(true) {
+        audit_oidc_failure(pool, pending.org_id, None, &email, "email_not_verified").await;
+        return Err(BackendError::Unauthorized(
+            "OIDC email claim must be verified".to_string(),
+        ));
+    }
+
     let display_name = claims
         .name()
         .and_then(|n| n.get(None))
@@ -330,17 +484,15 @@ pub async fn complete_oidc_login(
         &claims.additional_claims().extra,
         &pending.config.groups_claim,
     );
-    let role = map_oidc_role(&pending.config, &groups)?;
-
-    if let Some(existing) = lookup_user_for_login(pool, &email).await? {
-        if !existing.is_active {
-            return Err(BackendError::Forbidden(
-                "user account is disabled".to_string(),
-            ));
+    let role = match map_oidc_role(&pending.config, &groups) {
+        Ok(r) => r,
+        Err(err) => {
+            audit_oidc_failure(pool, pending.org_id, None, &email, "unmapped_oidc_role").await;
+            return Err(err);
         }
-    }
+    };
 
-    let membership = upsert_oidc_user_and_membership(
+    let membership = match upsert_oidc_user_and_membership(
         pool,
         pending.org_id,
         &email,
@@ -349,7 +501,21 @@ pub async fn complete_oidc_login(
         &subject,
         role,
     )
-    .await?;
+    .await
+    {
+        Ok(m) => m,
+        Err(err) => {
+            audit_oidc_failure(
+                pool,
+                pending.org_id,
+                None,
+                &email,
+                "user_upsert_or_conflict_denied",
+            )
+            .await;
+            return Err(err.into());
+        }
+    };
 
     let user = lookup_user_for_login(pool, &email)
         .await?
@@ -393,6 +559,36 @@ mod tests {
         assert!(matches!(
             map_oidc_role(&cfg, &unmapped),
             Err(BackendError::Forbidden(_))
+        ));
+    }
+
+    #[test]
+    fn validates_oidc_org_config_rejects_bad_urls_empty_client_and_bad_roles() {
+        let valid = serde_json::json!({
+            "issuer_url": "https://idp.example.com",
+            "client_id": "aegis-web",
+            "role_map": { "admins": "admin" },
+            "default_role": "auditor"
+        });
+        assert!(validate_oidc_org_config(&valid).is_ok());
+
+        let bad_url = serde_json::json!({
+            "issuer_url": "ftp://idp.example.com",
+            "client_id": "aegis-web"
+        });
+        assert!(matches!(
+            validate_oidc_org_config(&bad_url),
+            Err(BackendError::Validation(_))
+        ));
+
+        let bad_role = serde_json::json!({
+            "issuer_url": "https://idp.example.com",
+            "client_id": "aegis-web",
+            "role_map": { "admins": "superadmin" }
+        });
+        assert!(matches!(
+            validate_oidc_org_config(&bad_role),
+            Err(BackendError::Validation(_))
         ));
     }
 

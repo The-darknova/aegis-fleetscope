@@ -5,7 +5,7 @@ use sqlx::types::JsonValue;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::error::Result;
+use crate::error::{DatabaseError, Result};
 use crate::tenant::{with_tenant_tx, OrgRole, TenantContext};
 
 #[derive(Debug, Clone)]
@@ -48,7 +48,11 @@ pub enum RefreshRotationOutcome {
         org_id: Uuid,
         family_id: Uuid,
     },
-    Expired,
+    Expired {
+        user_id: Uuid,
+        org_id: Uuid,
+        family_id: Uuid,
+    },
     NotFound,
 }
 
@@ -256,7 +260,11 @@ pub async fn rotate_refresh_token(
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        return Ok(RefreshRotationOutcome::Expired);
+        return Ok(RefreshRotationOutcome::Expired {
+            user_id: token.user_id,
+            org_id: token.org_id,
+            family_id: token.family_id,
+        });
     }
 
     sqlx::query!(
@@ -306,7 +314,7 @@ pub async fn revoke_refresh_family(pool: &PgPool, family_id: Uuid) -> Result<u64
     Ok(res.rows_affected())
 }
 
-pub async fn revoke_refresh_by_hash(
+pub async fn lookup_refresh_token_owner(
     pool: &PgPool,
     token_hash: &[u8],
 ) -> Result<Option<(Uuid, Uuid, Uuid)>> {
@@ -326,11 +334,24 @@ pub async fn revoke_refresh_by_hash(
     let (Some(user_id), Some(org_id), Some(family_id)) = (r.user_id, r.org_id, r.family_id) else {
         return Ok(None);
     };
+    Ok(Some((user_id, org_id, family_id)))
+}
+
+pub async fn revoke_refresh_by_hash(
+    pool: &PgPool,
+    token_hash: &[u8],
+) -> Result<Option<(Uuid, Uuid, Uuid)>> {
+    let Some((user_id, org_id, family_id)) = lookup_refresh_token_owner(pool, token_hash).await?
+    else {
+        return Ok(None);
+    };
     revoke_refresh_family(pool, family_id).await?;
     Ok(Some((user_id, org_id, family_id)))
 }
 
 /// Upserts an OIDC-authenticated user and synchronizes their organization membership role.
+/// Matches strictly on `(oidc_issuer, oidc_subject)` first; if matching by email, only links
+/// existing `auth_provider = 'oidc'` accounts whose issuer/subject are unset or identical.
 pub async fn upsert_oidc_user_and_membership(
     pool: &PgPool,
     org_id: Uuid,
@@ -341,26 +362,107 @@ pub async fn upsert_oidc_user_and_membership(
     role: OrgRole,
 ) -> Result<UserMembershipRecord> {
     let canonical_email = email.trim().to_ascii_lowercase();
-    let user_id = sqlx::query_scalar!(
+    let mut user_tx = pool.begin().await?;
+
+    let by_subject = sqlx::query!(
         r#"
-        INSERT INTO users (
-            email, display_name, auth_provider, oidc_issuer, oidc_subject, is_active
-        )
-        VALUES ($1, $2, 'oidc', $3, $4, true)
-        ON CONFLICT (email) DO UPDATE
-        SET display_name = EXCLUDED.display_name,
-            oidc_issuer = EXCLUDED.oidc_issuer,
-            oidc_subject = EXCLUDED.oidc_subject,
-            updated_at = now()
-        RETURNING id
+        SELECT id, auth_provider, oidc_issuer, oidc_subject, is_active
+        FROM users
+        WHERE oidc_issuer = $1 AND oidc_subject = $2
+        LIMIT 1
+        FOR UPDATE
         "#,
-        canonical_email,
-        display_name,
         oidc_issuer,
         oidc_subject,
     )
-    .fetch_one(pool)
+    .fetch_optional(&mut *user_tx)
     .await?;
+
+    let user_id = if let Some(u) = by_subject {
+        if !u.is_active {
+            user_tx.rollback().await?;
+            return Err(DatabaseError::Forbidden(
+                "user account is disabled".to_string(),
+            ));
+        }
+        if u.auth_provider != "oidc" {
+            user_tx.rollback().await?;
+            return Err(DatabaseError::Forbidden(
+                "OIDC subject conflicts with local authentication account".to_string(),
+            ));
+        }
+        sqlx::query!(
+            r#"UPDATE users SET display_name = $2, updated_at = now() WHERE id = $1"#,
+            u.id,
+            display_name,
+        )
+        .execute(&mut *user_tx)
+        .await?;
+        u.id
+    } else {
+        let by_email = sqlx::query!(
+            r#"
+            SELECT id, auth_provider, oidc_issuer, oidc_subject, is_active
+            FROM users
+            WHERE email = $1
+            LIMIT 1
+            FOR UPDATE
+            "#,
+            canonical_email,
+        )
+        .fetch_optional(&mut *user_tx)
+        .await?;
+
+        if let Some(u) = by_email {
+            if !u.is_active {
+                user_tx.rollback().await?;
+                return Err(DatabaseError::Forbidden(
+                    "user account is disabled".to_string(),
+                ));
+            }
+            let same_oidc_binding = u.oidc_issuer.as_deref() == Some(oidc_issuer)
+                && u.oidc_subject.as_deref() == Some(oidc_subject);
+            let unbound_oidc = u.auth_provider == "oidc" && u.oidc_issuer.is_none();
+            if u.auth_provider != "oidc" || (!unbound_oidc && !same_oidc_binding) {
+                user_tx.rollback().await?;
+                return Err(DatabaseError::Forbidden(
+                    "OIDC identity conflicts with an existing account for this email".to_string(),
+                ));
+            }
+            sqlx::query!(
+                r#"
+                UPDATE users
+                SET display_name = $2, oidc_issuer = $3, oidc_subject = $4, updated_at = now()
+                WHERE id = $1
+                "#,
+                u.id,
+                display_name,
+                oidc_issuer,
+                oidc_subject,
+            )
+            .execute(&mut *user_tx)
+            .await?;
+            u.id
+        } else {
+            sqlx::query_scalar!(
+                r#"
+                INSERT INTO users (
+                    email, display_name, auth_provider, oidc_issuer, oidc_subject, is_active
+                )
+                VALUES ($1, $2, 'oidc', $3, $4, true)
+                RETURNING id
+                "#,
+                canonical_email,
+                display_name,
+                oidc_issuer,
+                oidc_subject,
+            )
+            .fetch_one(&mut *user_tx)
+            .await?
+        }
+    };
+
+    user_tx.commit().await?;
 
     let ctx = TenantContext::for_system(org_id);
     let membership = with_tenant_tx(pool, &ctx, move |tx| {
@@ -396,7 +498,7 @@ pub async fn upsert_oidc_user_and_membership(
             .fetch_one(&mut **tx)
             .await?;
 
-            Ok::<UserMembershipRecord, crate::error::DatabaseError>(UserMembershipRecord {
+            Ok::<UserMembershipRecord, DatabaseError>(UserMembershipRecord {
                 org_id,
                 org_slug: row.org_slug,
                 org_name: row.org_name,
