@@ -12,6 +12,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::auth::oidc::OidcStateStore;
 use crate::crypto::jwt::JwtManager;
+use crate::crypto::remediation_signer::RemediationSigner;
 use crate::http::sse::SseEventHub;
 use crate::nats::{NatsControlDispatcher, NatsPublisher};
 
@@ -19,6 +20,7 @@ use crate::nats::{NatsControlDispatcher, NatsPublisher};
 pub struct AppState {
     pub pool: PgPool,
     pub jwt: Arc<JwtManager>,
+    pub remediation_signer: Arc<RemediationSigner>,
     pub oidc_states: OidcStateStore,
     pub oidc_redirect_url: String,
     pub nats_client: Option<async_nats::Client>,
@@ -101,6 +103,19 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/findings/vulnerabilities",
             get(routes::findings::get_vulnerability_findings),
         )
+        .route(
+            "/api/v1/remediations",
+            get(routes::remediations::get_remediations)
+                .post(routes::remediations::post_remediation),
+        )
+        .route(
+            "/api/v1/remediations/{id}/approve",
+            post(routes::remediations::post_approve_remediation),
+        )
+        .route(
+            "/api/v1/remediations/{id}/reject",
+            post(routes::remediations::post_reject_remediation),
+        )
         .route("/api/v1/audit-logs", get(routes::audit::get_audit_logs))
         .route("/api/v1/events/stream", get(sse::get_events_stream))
         .layer(TraceLayer::new_for_http())
@@ -133,12 +148,17 @@ mod tests {
             .unwrap();
         let jwt =
             Arc::new(JwtManager::from_ed_pem(priv_pem.as_bytes(), pub_pem.as_bytes()).unwrap());
+        let rem_sk = SigningKey::generate(&mut OsRng);
+        let rem_priv_pem = rem_sk.to_pkcs8_pem(LineEnding::LF).unwrap();
+        let remediation_signer =
+            Arc::new(RemediationSigner::from_pkcs8_pem("test-kid-v1", &rem_priv_pem).unwrap());
         let pool = sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgres://aegis_app:x@127.0.0.1:5432/aegis_fleetscope")
             .expect("lazy pool");
         AppState {
             pool,
             jwt,
+            remediation_signer,
             oidc_states: OidcStateStore::new(),
             oidc_redirect_url: "https://localhost/cb".to_string(),
             nats_client: None,
@@ -176,6 +196,9 @@ mod tests {
             "/api/v1/compliance/history",
             "/api/v1/findings/compliance",
             "/api/v1/findings/vulnerabilities",
+            "/api/v1/remediations",
+            "/api/v1/remediations/{id}/approve",
+            "/api/v1/remediations/{id}/reject",
             "/api/v1/audit-logs",
             "/api/v1/events/stream",
         ];
@@ -283,6 +306,7 @@ mod tests {
         assert_eq!(operator_audit_resp.status(), StatusCode::FORBIDDEN);
 
         let invalid_oidc_cfg_resp = app2
+            .clone()
             .oneshot(
                 Request::builder()
                     .method("PATCH")
@@ -300,5 +324,60 @@ mod tests {
             invalid_oidc_cfg_resp.status(),
             StatusCode::UNPROCESSABLE_ENTITY
         );
+
+        let invalid_rem_kind = app2
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/remediations")
+                    .header("authorization", format!("Bearer {operator_token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(format!(
+                        r#"{{"agent_id":"{}","kind":"shell","target_ref":"aegis.dry_run_noop","dry_run":true}}"#,
+                        Uuid::new_v4()
+                    )))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(invalid_rem_kind.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        for bad_ref in ["-flag", "../etc/passwd", "foo;rm -rf /", "has space", ""] {
+            let invalid_ref_resp = app2
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/v1/remediations")
+                        .header("authorization", format!("Bearer {operator_token}"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(format!(
+                            r#"{{"agent_id":"{}","kind":"builtin_fixer","target_ref":"{bad_ref}","dry_run":true}}"#,
+                            Uuid::new_v4()
+                        )))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                invalid_ref_resp.status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "expected 422 for bad target_ref '{bad_ref}'"
+            );
+        }
+
+        let operator_approve_resp = app2
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/remediations/{}/approve", Uuid::new_v4()))
+                    .header("authorization", format!("Bearer {operator_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(operator_approve_resp.status(), StatusCode::FORBIDDEN);
     }
 }

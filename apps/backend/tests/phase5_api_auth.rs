@@ -535,7 +535,7 @@ async fn phase5_auth_oidc_rbac_dispatch_and_sse_suite() {
     let grpc_service = AgentGrpcService::new(
         app.clone(),
         Arc::new(InternalCaIssuer::from_pem(ca_cert_pem.clone(), ca_key.serialize_pem()).unwrap()),
-        rem_signer,
+        Arc::clone(&rem_signer),
         7,
         streams,
         publisher.clone(),
@@ -556,6 +556,7 @@ async fn phase5_auth_oidc_rbac_dispatch_and_sse_suite() {
     let app_state = AppState {
         pool: app.clone(),
         jwt,
+        remediation_signer: rem_signer,
         oidc_states: OidcStateStore::new(),
         oidc_redirect_url: format!("{http_base}/api/v1/auth/oidc/callback"),
         nats_client: Some(nats_client.clone()),

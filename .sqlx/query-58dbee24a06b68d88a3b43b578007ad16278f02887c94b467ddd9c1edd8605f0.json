@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT rr.id, rr.status, a.host_group_id\n                FROM remediation_requests rr\n                JOIN agents a ON a.org_id = rr.org_id AND a.id = rr.agent_id\n                WHERE rr.org_id = $1 AND rr.id = $2\n                LIMIT 1\n                FOR UPDATE OF rr\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "host_group_id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "58dbee24a06b68d88a3b43b578007ad16278f02887c94b467ddd9c1edd8605f0"
+}

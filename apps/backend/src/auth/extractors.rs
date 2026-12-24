@@ -134,6 +134,7 @@ mod tests {
     use crate::auth::oidc::OidcStateStore;
     use crate::auth::rbac::{Admin, Auditor, Operator, Owner};
     use crate::crypto::jwt::JwtManager;
+    use crate::crypto::remediation_signer::RemediationSigner;
     use crate::http::sse::SseEventHub;
 
     async fn dummy_state() -> AppState {
@@ -145,6 +146,10 @@ mod tests {
             .unwrap();
         let jwt =
             Arc::new(JwtManager::from_ed_pem(priv_pem.as_bytes(), pub_pem.as_bytes()).unwrap());
+        let rem_sk = SigningKey::generate(&mut OsRng);
+        let rem_priv_pem = rem_sk.to_pkcs8_pem(LineEnding::LF).unwrap();
+        let remediation_signer =
+            Arc::new(RemediationSigner::from_pkcs8_pem("test-kid-v1", &rem_priv_pem).unwrap());
         let pool = sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgres://aegis_app:x@127.0.0.1:5432/aegis_fleetscope")
             .expect("lazy pool");
@@ -152,6 +157,7 @@ mod tests {
         AppState {
             pool,
             jwt,
+            remediation_signer,
             oidc_states: OidcStateStore::new(),
             oidc_redirect_url: "https://localhost/cb".to_string(),
             nats_client: None,

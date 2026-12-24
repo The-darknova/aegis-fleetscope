@@ -1465,6 +1465,249 @@
         ]
       }
     },
+    "/api/v1/remediations": {
+      "get": {
+        "tags": [
+          "crate::http::routes::remediations"
+        ],
+        "operationId": "get_remediations",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "agent_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated remediation requests and executions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedRemediationsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "crate::http::routes::remediations"
+        ],
+        "operationId": "post_remediation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRemediationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Remediation request created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemediationRequestResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role and host group scope required"
+          },
+          "404": {
+            "description": "Agent not found"
+          },
+          "422": {
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/remediations/{id}/approve": {
+      "post": {
+        "tags": [
+          "crate::http::routes::remediations"
+        ],
+        "operationId": "post_approve_remediation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Remediation request ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ApproveRemediationRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Remediation request approved and signed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemediationRequestResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role, host group scope, or two-person review policy failed"
+          },
+          "404": {
+            "description": "Remediation request not found"
+          },
+          "409": {
+            "description": "Remediation request is not pending approval"
+          },
+          "422": {
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/remediations/{id}/reject": {
+      "post": {
+        "tags": [
+          "crate::http::routes::remediations"
+        ],
+        "operationId": "post_reject_remediation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Remediation request ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectRemediationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Remediation request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemediationRequestResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role and host group scope required"
+          },
+          "404": {
+            "description": "Remediation request not found"
+          },
+          "409": {
+            "description": "Remediation request is not pending approval"
+          },
+          "422": {
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/scans": {
       "get": {
         "tags": [
@@ -1818,6 +2061,18 @@
           },
           "message": {
             "type": "string"
+          }
+        }
+      },
+      "ApproveRemediationRequest": {
+        "type": "object",
+        "properties": {
+          "ttl_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           }
         }
       },
@@ -2186,6 +2441,29 @@
             ]
           },
           "target_type": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateRemediationRequest": {
+        "type": "object",
+        "required": [
+          "agent_id",
+          "kind",
+          "target_ref"
+        ],
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "target_ref": {
             "type": "string"
           }
         }
@@ -2626,6 +2904,35 @@
           }
         }
       },
+      "PaginatedRemediationsResponse": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RemediationRequestResponse"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "PaginatedScansResponse": {
         "type": "object",
         "required": [
@@ -2788,6 +3095,172 @@
         ],
         "properties": {
           "refresh_token": {
+            "type": "string"
+          }
+        }
+      },
+      "RejectRemediationRequest": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "RemediationExecutionResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "org_id",
+          "remediation_request_id",
+          "agent_id",
+          "dry_run",
+          "exit_code",
+          "changed",
+          "output_summary",
+          "output_sha256",
+          "started_at",
+          "completed_at"
+        ],
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "completed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "exit_code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "output_sha256": {
+            "type": "string"
+          },
+          "output_summary": {
+            "type": "string"
+          },
+          "remediation_request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RemediationRequestResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "org_id",
+          "agent_id",
+          "kind",
+          "target_ref",
+          "dry_run",
+          "status",
+          "requested_by",
+          "nonce",
+          "expires_at",
+          "created_at"
+        ],
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "approved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "approved_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "executions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RemediationExecutionResponse"
+            }
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "host_group_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "nonce": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rejection_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requested_by": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "signing_key_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "target_ref": {
             "type": "string"
           }
         }

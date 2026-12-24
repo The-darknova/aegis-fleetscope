@@ -79,6 +79,9 @@ impl IntoResponse for BackendError {
                 "validation_error",
                 msg.clone(),
             ),
+            BackendError::Database(aegis_database::DatabaseError::Conflict(msg)) => {
+                (StatusCode::CONFLICT, "conflict", msg.clone())
+            }
             BackendError::Database(aegis_database::DatabaseError::Sqlx(sqlx::Error::Database(
                 db_err,
             ))) if db_err.code().as_deref() == Some("23505") => (

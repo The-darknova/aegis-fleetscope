@@ -1,0 +1,83 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT\n                    rr.id, rr.agent_id, rr.kind, rr.target_ref, rr.dry_run,\n                    rr.status, rr.requested_by, rr.nonce,\n                    a.host_group_id,\n                    a.status AS agent_status,\n                    o.require_two_person_remediation\n                FROM remediation_requests rr\n                JOIN agents a ON a.org_id = rr.org_id AND a.id = rr.agent_id\n                JOIN organizations o ON o.id = rr.org_id\n                WHERE rr.org_id = $1 AND rr.id = $2\n                LIMIT 1\n                FOR UPDATE OF rr\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "agent_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "target_ref",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "dry_run",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 5,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "requested_by",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 7,
+        "name": "nonce",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 8,
+        "name": "host_group_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 9,
+        "name": "agent_status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "require_two_person_remediation",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "cc913cb7fa4ecd835c9bb8addbdec6b19b02f1bd2c8d6c1da21d424770415662"
+}

@@ -14,6 +14,7 @@ type ComplianceHistoryQuery = paths["/api/v1/compliance/history"]["get"]["parame
 type ComplianceFindingsQuery = paths["/api/v1/findings/compliance"]["get"]["parameters"]["query"];
 type VulnerabilityFindingsQuery =
   paths["/api/v1/findings/vulnerabilities"]["get"]["parameters"]["query"];
+type RemediationsQuery = paths["/api/v1/remediations"]["get"]["parameters"]["query"];
 type AuditLogsQuery = paths["/api/v1/audit-logs"]["get"]["parameters"]["query"];
 
 type Schemas = components["schemas"];
@@ -43,6 +44,8 @@ export const aegisQueryKeys = {
     ["aegis", "compliance-findings", query ?? {}] as const,
   vulnerabilityFindings: (query?: VulnerabilityFindingsQuery) =>
     ["aegis", "vulnerability-findings", query ?? {}] as const,
+  remediations: (query?: RemediationsQuery) =>
+    ["aegis", "remediations", query ?? {}] as const,
   auditLogs: (query?: AuditLogsQuery) => ["aegis", "audit-logs", query ?? {}] as const,
 };
 
@@ -280,6 +283,89 @@ export function useCreateEnrollmentTokenMutation(
       unwrap(await client.POST("/api/v1/enrollment-tokens", { body })),
     onSuccess: (...args) => {
       void queryClient.invalidateQueries({ queryKey: aegisQueryKeys.enrollmentTokens });
+      options?.onSuccess?.(...args);
+    },
+    ...options,
+  });
+}
+
+export function useRemediations(
+  client: AegisClient,
+  query?: RemediationsQuery,
+  options?: Omit<UseQueryOptions<Schemas["PaginatedRemediationsResponse"]>, "queryKey" | "queryFn">,
+) {
+  return useQuery({
+    queryKey: aegisQueryKeys.remediations(query),
+    queryFn: async () =>
+      unwrap(await client.GET("/api/v1/remediations", { params: { query } })),
+    ...options,
+  });
+}
+
+export function useCreateRemediationMutation(
+  client: AegisClient,
+  options?: UseMutationOptions<
+    Schemas["RemediationRequestResponse"],
+    unknown,
+    Schemas["CreateRemediationRequest"]
+  >,
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: Schemas["CreateRemediationRequest"]) =>
+      unwrap(await client.POST("/api/v1/remediations", { body })),
+    onSuccess: (...args) => {
+      void queryClient.invalidateQueries({ queryKey: ["aegis", "remediations"] });
+      options?.onSuccess?.(...args);
+    },
+    ...options,
+  });
+}
+
+export function useApproveRemediationMutation(
+  client: AegisClient,
+  options?: UseMutationOptions<
+    Schemas["RemediationRequestResponse"],
+    unknown,
+    { id: string; body?: Schemas["ApproveRemediationRequest"] }
+  >,
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, body }) =>
+      unwrap(
+        await client.POST("/api/v1/remediations/{id}/approve", {
+          params: { path: { id } },
+          ...(body ? { body } : {}),
+        }),
+      ),
+    onSuccess: (...args) => {
+      void queryClient.invalidateQueries({ queryKey: ["aegis", "remediations"] });
+      options?.onSuccess?.(...args);
+    },
+    ...options,
+  });
+}
+
+export function useRejectRemediationMutation(
+  client: AegisClient,
+  options?: UseMutationOptions<
+    Schemas["RemediationRequestResponse"],
+    unknown,
+    { id: string; body: Schemas["RejectRemediationRequest"] }
+  >,
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, body }) =>
+      unwrap(
+        await client.POST("/api/v1/remediations/{id}/reject", {
+          params: { path: { id } },
+          body,
+        }),
+      ),
+    onSuccess: (...args) => {
+      void queryClient.invalidateQueries({ queryKey: ["aegis", "remediations"] });
       options?.onSuccess?.(...args);
     },
     ...options,

@@ -178,7 +178,7 @@ async fn main() -> anyhow::Result<()> {
             let service = AgentGrpcService::new(
                 pool.clone(),
                 issuer,
-                remediation_signer,
+                Arc::clone(&remediation_signer),
                 cfg.agent_cert_ttl_days,
                 streams,
                 publisher.clone(),
@@ -187,6 +187,7 @@ async fn main() -> anyhow::Result<()> {
             let app_state = AppState {
                 pool,
                 jwt,
+                remediation_signer,
                 oidc_states: OidcStateStore::new(),
                 oidc_redirect_url: cfg.oidc_redirect_url.clone(),
                 nats_client: Some(nats_client),

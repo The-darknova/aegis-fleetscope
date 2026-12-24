@@ -388,6 +388,54 @@ export interface paths {
         patch: operations["patch_policy"];
         trace?: never;
     };
+    "/api/v1/remediations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_remediations"];
+        put?: never;
+        post: operations["post_remediation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/remediations/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["post_approve_remediation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/remediations/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["post_reject_remediation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scans": {
         parameters: {
             query?: never;
@@ -476,6 +524,10 @@ export interface components {
         ApiErrorBody: {
             code: string;
             message: string;
+        };
+        ApproveRemediationRequest: {
+            /** Format: int64 */
+            ttl_minutes?: number | null;
         };
         AuditLogDto: {
             action: string;
@@ -585,6 +637,13 @@ export interface components {
             profile_id: string;
             schedule_cron?: string | null;
             target_type: string;
+        };
+        CreateRemediationRequest: {
+            /** Format: uuid */
+            agent_id: string;
+            dry_run?: boolean;
+            kind: string;
+            target_ref: string;
         };
         CreateScanRequest: {
             /** Format: uuid */
@@ -714,6 +773,15 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        PaginatedRemediationsResponse: {
+            items: components["schemas"]["RemediationRequestResponse"][];
+            /** Format: int64 */
+            limit: number;
+            /** Format: int64 */
+            offset: number;
+            /** Format: int64 */
+            total: number;
+        };
         PaginatedScansResponse: {
             items: components["schemas"]["ScanJobResponse"][];
             /** Format: int64 */
@@ -760,6 +828,58 @@ export interface components {
         };
         RefreshTokenRequest: {
             refresh_token: string;
+        };
+        RejectRemediationRequest: {
+            reason: string;
+        };
+        RemediationExecutionResponse: {
+            /** Format: uuid */
+            agent_id: string;
+            changed: boolean;
+            /** Format: date-time */
+            completed_at: string;
+            dry_run: boolean;
+            /** Format: int32 */
+            exit_code: number;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            org_id: string;
+            output_sha256: string;
+            output_summary: string;
+            /** Format: uuid */
+            remediation_request_id: string;
+            /** Format: date-time */
+            started_at: string;
+        };
+        RemediationRequestResponse: {
+            /** Format: uuid */
+            agent_id: string;
+            /** Format: date-time */
+            approved_at?: string | null;
+            /** Format: uuid */
+            approved_by?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            dry_run: boolean;
+            executions?: components["schemas"]["RemediationExecutionResponse"][];
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: uuid */
+            host_group_id?: string | null;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            /** Format: uuid */
+            nonce: string;
+            /** Format: uuid */
+            org_id: string;
+            rejection_reason?: string | null;
+            /** Format: uuid */
+            requested_by: string;
+            signing_key_id?: string | null;
+            status: string;
+            target_ref: string;
         };
         RevokeAgentRequest: {
             reason: string;
@@ -1975,6 +2095,193 @@ export interface operations {
             };
             /** @description Policy not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_remediations: {
+        parameters: {
+            query?: {
+                status?: string | null;
+                agent_id?: string | null;
+                limit?: number | null;
+                offset?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated remediation requests and executions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedRemediationsResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_remediation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRemediationRequest"];
+            };
+        };
+        responses: {
+            /** @description Remediation request created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemediationRequestResponse"];
+                };
+            };
+            /** @description Operator role and host group scope required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Agent not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_approve_remediation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Remediation request ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["ApproveRemediationRequest"];
+            };
+        };
+        responses: {
+            /** @description Remediation request approved and signed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemediationRequestResponse"];
+                };
+            };
+            /** @description Admin role, host group scope, or two-person review policy failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Remediation request not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Remediation request is not pending approval */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_reject_remediation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Remediation request ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectRemediationRequest"];
+            };
+        };
+        responses: {
+            /** @description Remediation request rejected */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemediationRequestResponse"];
+                };
+            };
+            /** @description Admin role and host group scope required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Remediation request not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Remediation request is not pending approval */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1,0 +1,83 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                    SELECT\n                        id, org_id, remediation_request_id, agent_id,\n                        dry_run, exit_code, changed, output_summary,\n                        output_sha256, started_at, completed_at\n                    FROM remediation_executions\n                    WHERE org_id = $1 AND remediation_request_id = ANY($2)\n                    ORDER BY completed_at DESC\n                    ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "remediation_request_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 3,
+        "name": "agent_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 4,
+        "name": "dry_run",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 5,
+        "name": "exit_code",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 6,
+        "name": "changed",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 7,
+        "name": "output_summary",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "output_sha256",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "started_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 10,
+        "name": "completed_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c956727d65b9cd1e6d5a1dd59d30c04cfe7ff52d2a7b3a24c2a98658a4b0f27b"
+}

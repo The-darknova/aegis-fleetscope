@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                UPDATE remediation_requests\n                SET status = 'dispatched'\n                WHERE org_id = $1 AND id = $2 AND status = 'approved'\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "02dde5d8228ee0bdf5db23adf86928d1daf9c00c7a9c01148a7862c5c179c9e4"
+}

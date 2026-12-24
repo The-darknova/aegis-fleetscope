@@ -5,4 +5,5 @@ pub mod fleet;
 pub mod health;
 pub mod orgs;
 pub mod policies;
+pub mod remediations;
 pub mod scans;

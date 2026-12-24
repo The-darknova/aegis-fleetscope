@@ -27,4 +27,7 @@ pub enum DatabaseError {
 
     #[error("validation error: {0}")]
     Validation(String),
+
+    #[error("conflict: {0}")]
+    Conflict(String),
 }

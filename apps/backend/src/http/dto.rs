@@ -26,6 +26,27 @@ fn validate_target_type(target_type: &str) -> Result<(), ValidationError> {
     }
 }
 
+fn validate_remediation_kind(kind: &str) -> Result<(), ValidationError> {
+    match kind {
+        "oscap_rule" | "builtin_fixer" => Ok(()),
+        _ => Err(ValidationError::new("invalid_remediation_kind")),
+    }
+}
+
+fn validate_target_ref(target_ref: &str) -> Result<(), ValidationError> {
+    if target_ref.is_empty()
+        || target_ref.len() > 256
+        || target_ref.starts_with('-')
+        || target_ref.contains("..")
+        || !target_ref
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-'))
+    {
+        return Err(ValidationError::new("invalid_target_ref"));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HealthResponse {
     pub status: String,
@@ -568,6 +589,85 @@ pub struct AuditLogDto {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PaginatedAuditLogsResponse {
     pub items: Vec<AuditLogDto>,
+    pub total: i64,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+#[derive(Debug, Deserialize, Validate, IntoParams, ToSchema)]
+pub struct RemediationsQuery {
+    #[validate(length(min = 1, max = 32))]
+    pub status: Option<String>,
+    pub agent_id: Option<Uuid>,
+    #[validate(range(min = 1, max = 200))]
+    pub limit: Option<i64>,
+    #[validate(range(min = 0, max = 100_000))]
+    pub offset: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, Validate, ToSchema)]
+pub struct CreateRemediationRequest {
+    pub agent_id: Uuid,
+    #[validate(custom(function = "validate_remediation_kind"))]
+    pub kind: String,
+    #[validate(length(min = 1, max = 256), custom(function = "validate_target_ref"))]
+    pub target_ref: String,
+    #[serde(default = "default_true")]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Deserialize, Validate, ToSchema)]
+pub struct ApproveRemediationRequest {
+    #[validate(range(min = 1, max = 60))]
+    pub ttl_minutes: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, Validate, ToSchema)]
+pub struct RejectRemediationRequest {
+    #[validate(length(min = 1, max = 512))]
+    pub reason: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RemediationExecutionResponse {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    pub remediation_request_id: Uuid,
+    pub agent_id: Uuid,
+    pub dry_run: bool,
+    pub exit_code: i32,
+    pub changed: bool,
+    pub output_summary: String,
+    pub output_sha256: String,
+    pub started_at: DateTime<Utc>,
+    pub completed_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RemediationRequestResponse {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    pub agent_id: Uuid,
+    pub host_group_id: Option<Uuid>,
+    pub kind: String,
+    pub target_ref: String,
+    pub dry_run: bool,
+    pub status: String,
+    pub requested_by: Uuid,
+    pub approved_by: Option<Uuid>,
+    pub approved_at: Option<DateTime<Utc>>,
+    pub rejection_reason: Option<String>,
+    pub signing_key_id: Option<String>,
+    pub nonce: Uuid,
+    pub expires_at: DateTime<Utc>,
+    pub created_at: DateTime<Utc>,
+    #[serde(default)]
+    pub executions: Vec<RemediationExecutionResponse>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PaginatedRemediationsResponse {
+    pub items: Vec<RemediationRequestResponse>,
     pub total: i64,
     pub limit: i64,
     pub offset: i64,
