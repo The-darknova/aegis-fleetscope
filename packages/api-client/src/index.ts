@@ -7,6 +7,7 @@ export {
 export {
   aegisQueryKeys,
   type AegisSchemas,
+  exchangeOidcCallback,
   unwrapApiResult,
   useAgentDetail,
   useAgents,
@@ -28,6 +29,7 @@ export {
   useInviteMemberMutation,
   useLoginMutation,
   useLogoutMutation,
+  useOidcCallbackMutation,
   useOidcStartMutation,
   useOrgCurrent,
   useOrgMembers,

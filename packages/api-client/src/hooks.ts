@@ -115,6 +115,31 @@ export function useOidcStartMutation(
   });
 }
 
+export async function exchangeOidcCallback(
+  client: AegisClient,
+  params: { code: string; state: string },
+): Promise<Schemas["AuthTokenResponse"]> {
+  return unwrapApiResult(
+    await client.GET("/api/v1/auth/oidc/callback", {
+      params: { query: { code: params.code, state: params.state } },
+    }),
+  );
+}
+
+export function useOidcCallbackMutation(
+  client: AegisClient,
+  options?: UseMutationOptions<
+    Schemas["AuthTokenResponse"],
+    unknown,
+    { code: string; state: string }
+  >,
+) {
+  return useMutation({
+    mutationFn: (params) => exchangeOidcCallback(client, params),
+    ...options,
+  });
+}
+
 export function useOrgCurrent(
   client: AegisClient,
   options?: Omit<UseQueryOptions<Schemas["OrganizationResponse"]>, "queryKey" | "queryFn">,
