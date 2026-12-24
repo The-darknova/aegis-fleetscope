@@ -15,7 +15,7 @@ dev-up: certs-dev ## Start local dev stack, wait for health, and run migrations
 	@$(MAKE) migrate
 
 dev-down: ## Stop local dev stack
-	@$(COMPOSE) --profile edge --profile oidc --profile e2e down
+	@$(COMPOSE) --profile edge --profile full --profile oidc --profile e2e down
 
 migrate: ## Apply SQLx database migrations under aegis_migrator
 	@if ls packages/database/migrations/*.sql >/dev/null 2>&1; then \

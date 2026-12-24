@@ -1,0 +1,73 @@
+global:
+  imagePullSecrets: []
+
+backend:
+  replicaCount: 2
+  image:
+    repository: ghcr.io/aegis-fleetscope/backend
+    tag: "3.0.0"
+    pullPolicy: IfNotPresent
+  service:
+    httpPort: 8080
+    grpcPort: 50051
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+worker:
+  replicaCount: 2
+  image:
+    repository: ghcr.io/aegis-fleetscope/backend
+    tag: "3.0.0"
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+dashboard:
+  replicaCount: 2
+  image:
+    repository: ghcr.io/aegis-fleetscope/dashboard
+    tag: "3.0.0"
+    pullPolicy: IfNotPresent
+  service:
+    port: 3000
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+config:
+  aegisEnv: production
+  natsUrl: "nats://aegis-nats:4222"
+  pkiMode: internal
+  remediationSigningKeyId: "prod-ed25519-v1"
+  agentCertTtlDays: "7"
+  oidcRedirectUrl: "https://aegis.example.com/api/v1/auth/oidc/callback"
+
+secrets:
+  existingSecretName: ""
+  databaseUrl: "postgres://aegis_app:CHANGE_ME@postgres:5432/aegis_fleetscope"
+
+certsSecretName: aegis-tls-certs
+
+ingress:
+  enabled: true
+  className: nginx
+  host: aegis.example.com
+  tlsSecretName: aegis-edge-tls
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"

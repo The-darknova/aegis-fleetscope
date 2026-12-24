@@ -94,7 +94,9 @@ subjectAltName = @alt_names
 DNS.1 = localhost
 DNS.2 = backend
 DNS.3 = nginx
+DNS.4 = host.docker.internal
 IP.1 = 127.0.0.1
+IP.2 = 172.24.0.1
 EOF
 
 openssl req -new -key "${OUT_DIR}/server.key" -config "${TMP_DIR}/server.cnf" -out "${TMP_DIR}/server.csr"

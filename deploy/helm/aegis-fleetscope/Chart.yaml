@@ -1,0 +1,12 @@
+apiVersion: v2
+name: aegis-fleetscope
+description: Multi-tenant compliance, vulnerability scanning, and signed remediation control plane
+type: application
+version: 0.1.0
+appVersion: "3.0.0"
+keywords:
+  - security
+  - compliance
+  - openscap
+  - trivy
+  - remediation
