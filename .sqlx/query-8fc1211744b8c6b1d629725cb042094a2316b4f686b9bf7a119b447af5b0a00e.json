@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                    UPDATE agents\n                    SET vuln_critical_count = $3, vuln_high_count = $4, updated_at = now()\n                    WHERE org_id = $1 AND id = $2\n                    ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8fc1211744b8c6b1d629725cb042094a2316b4f686b9bf7a119b447af5b0a00e"
+}

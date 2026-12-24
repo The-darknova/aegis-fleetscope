@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT id, score\n                FROM scan_results\n                WHERE org_id = $1\n                  AND agent_id = $2\n                  AND policy_id = $3\n                  AND engine = $4\n                ORDER BY scanned_at DESC\n                LIMIT 1\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "score",
+        "type_info": "Float4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "b6015be397b592153eb2e9b535d8abd0b1768016e5c65dcc5cca19cd843a8db9"
+}

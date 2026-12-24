@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                    SELECT rule_id, result\n                    FROM compliance_findings\n                    WHERE org_id = $1 AND scan_result_id = $2\n                    ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "rule_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "result",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "a28d666cce4d7c09a527af67a316cc76dd0d0a119e6e9bc1a86bdf5e3e53905a"
+}

@@ -12,7 +12,8 @@ use aegis_backend::pki::internal_ca::InternalCaIssuer;
 use aegis_backend::pki::CertificateIssuer;
 use aegis_backend::seed::run_dev_seed;
 use aegis_backend::worker::heartbeat::{run_heartbeat_worker, run_stale_agent_reaper};
-use aegis_backend::worker::{run_scans_worker, LoggingScanHandler};
+use aegis_backend::worker::run_scans_worker;
+use aegis_backend::worker::scan_ingestor::DbScanIngestHandler;
 use anyhow::Context;
 use chrono::Duration as ChronoDuration;
 use clap::{Parser, Subcommand};
@@ -155,12 +156,10 @@ async fn main() -> anyhow::Result<()> {
                 let _ = shutdown_tx.send(true);
             });
 
+            let scan_handler = Arc::new(DbScanIngestHandler::new(pool.clone()));
+
             tokio::try_join!(
-                run_scans_worker(
-                    js.clone(),
-                    Arc::new(LoggingScanHandler),
-                    shutdown_rx.clone()
-                ),
+                run_scans_worker(js.clone(), scan_handler, shutdown_rx.clone()),
                 run_heartbeat_worker(js, pool.clone(), shutdown_rx.clone()),
                 run_stale_agent_reaper(
                     pool,

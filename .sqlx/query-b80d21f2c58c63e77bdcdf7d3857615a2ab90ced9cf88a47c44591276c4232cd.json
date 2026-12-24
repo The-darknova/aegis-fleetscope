@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                INSERT INTO scan_results (\n                    id, scanned_at, org_id, agent_id, scan_job_id, policy_id, engine,\n                    score, previous_score, score_delta,\n                    passed_count, failed_count,\n                    critical_count, high_count, medium_count, low_count,\n                    drift_new_failures, drift_resolved,\n                    payload_sha256, summary\n                )\n                VALUES (\n                    $1, $2, $3, $4, $5, $6, $7,\n                    $8, $9, $10,\n                    $11, $12,\n                    $13, $14, $15, $16,\n                    $17, $18,\n                    $19, $20\n                )\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Float4",
+        "Float4",
+        "Float4",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b80d21f2c58c63e77bdcdf7d3857615a2ab90ced9cf88a47c44591276c4232cd"
+}

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                UPDATE scan_jobs\n                SET status = 'ingesting', started_at = COALESCE(started_at, now())\n                WHERE org_id = $1 AND id = $2\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0621071a2fd92240dc1ff432e143f9b4e934ee4e58fadf748ad5788aad6548c0"
+}

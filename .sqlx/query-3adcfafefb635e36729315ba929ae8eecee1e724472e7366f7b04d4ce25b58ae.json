@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                UPDATE scan_jobs\n                SET status = 'completed', error_message = NULL, completed_at = $3\n                WHERE org_id = $1 AND id = $2\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3adcfafefb635e36729315ba929ae8eecee1e724472e7366f7b04d4ce25b58ae"
+}

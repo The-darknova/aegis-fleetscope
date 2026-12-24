@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                    UPDATE agents\n                    SET compliance_score = COALESCE($3, compliance_score), updated_at = now()\n                    WHERE org_id = $1 AND id = $2\n                    ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Float4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "541e20de1d20fbb4b02339455cdde60faefcde06f4da7983d3e272972f3f20d3"
+}
