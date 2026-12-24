@@ -76,6 +76,7 @@ impl Modify for BearerSecurityAddon {
         crate::http::routes::findings::get_compliance_findings,
         crate::http::routes::findings::get_vulnerability_findings,
         crate::http::routes::audit::get_audit_logs,
+        crate::http::sse::get_events_stream,
     ),
     components(schemas(
         ApiErrorBody,

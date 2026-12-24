@@ -1,6 +1,7 @@
 pub mod dto;
 pub mod openapi;
 pub mod routes;
+pub mod sse;
 
 use std::sync::Arc;
 
@@ -11,6 +12,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::auth::oidc::OidcStateStore;
 use crate::crypto::jwt::JwtManager;
+use crate::http::sse::SseEventHub;
 use crate::nats::{NatsControlDispatcher, NatsPublisher};
 
 #[derive(Clone)]
@@ -22,6 +24,7 @@ pub struct AppState {
     pub nats_client: Option<async_nats::Client>,
     pub nats_publisher: Option<NatsPublisher>,
     pub control_dispatcher: Option<NatsControlDispatcher>,
+    pub sse_hub: SseEventHub,
 }
 
 pub fn build_router(state: AppState) -> Router {
@@ -101,6 +104,7 @@ pub fn build_router(state: AppState) -> Router {
             get(routes::findings::get_vulnerability_findings),
         )
         .route("/api/v1/audit-logs", get(routes::audit::get_audit_logs))
+        .route("/api/v1/events/stream", get(sse::get_events_stream))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
@@ -142,6 +146,7 @@ mod tests {
             nats_client: None,
             nats_publisher: None,
             control_dispatcher: None,
+            sse_hub: SseEventHub::new(),
         }
     }
 
@@ -176,6 +181,7 @@ mod tests {
             "/api/v1/findings/compliance",
             "/api/v1/findings/vulnerabilities",
             "/api/v1/audit-logs",
+            "/api/v1/events/stream",
         ];
         for path in expected_paths {
             assert!(

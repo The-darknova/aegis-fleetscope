@@ -8,6 +8,7 @@ use aegis_backend::crypto::remediation_signer::RemediationSigner;
 use aegis_backend::grpc::auth_interceptor::spawn_revocation_listener;
 use aegis_backend::grpc::tls::build_mtls_server_config;
 use aegis_backend::grpc::{serve_grpc_mtls, ActiveControlStreams, AgentGrpcService};
+use aegis_backend::http::sse::{spawn_nats_sse_bridge, SseEventHub};
 use aegis_backend::http::{build_router, AppState};
 use aegis_backend::nats::{
     provision_streams, spawn_control_dispatcher, NatsControlDispatcher, NatsPublisher,
@@ -145,6 +146,11 @@ async fn main() -> anyhow::Result<()> {
                 spawn_control_dispatcher(nats_client.clone(), streams.clone(), shutdown_rx.clone())
                     .await?;
 
+            let sse_hub = SseEventHub::new();
+            let _sse_bridge_handle =
+                spawn_nats_sse_bridge(nats_client.clone(), sse_hub.clone(), shutdown_rx.clone())
+                    .await?;
+
             let publisher = NatsPublisher::new(js.clone());
             let service = AgentGrpcService::new(
                 pool.clone(),
@@ -163,6 +169,7 @@ async fn main() -> anyhow::Result<()> {
                 nats_client: Some(nats_client),
                 nats_publisher: Some(publisher),
                 control_dispatcher: Some(NatsControlDispatcher::new(js)),
+                sse_hub,
             };
             let http_router = build_router(app_state);
             let http_listener = TcpListener::bind(cfg.http_bind_addr)

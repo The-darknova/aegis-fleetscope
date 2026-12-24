@@ -134,6 +134,7 @@ mod tests {
     use crate::auth::oidc::OidcStateStore;
     use crate::auth::rbac::{Admin, Auditor, Operator, Owner};
     use crate::crypto::jwt::JwtManager;
+    use crate::http::sse::SseEventHub;
 
     async fn dummy_state() -> AppState {
         let sk = SigningKey::generate(&mut OsRng);
@@ -156,6 +157,7 @@ mod tests {
             nats_client: None,
             nats_publisher: None,
             control_dispatcher: None,
+            sse_hub: SseEventHub::new(),
         }
     }
 
