@@ -82,6 +82,18 @@ pub enum AgentEventPayload {
     },
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanEventPayload {
+    pub event_id: Uuid,
+    pub event_type: String,
+    pub org_id: Uuid,
+    pub agent_id: Uuid,
+    pub host_group_id: Option<Uuid>,
+    pub resource_id: Uuid,
+    pub status: String,
+    pub occurred_at: DateTime<Utc>,
+}
+
 #[derive(Clone)]
 pub struct NatsPublisher {
     js: jetstream::Context,
@@ -144,6 +156,24 @@ impl NatsPublisher {
             .map_err(|e| BackendError::Nats(format!("NATS publish agent event failed: {e}")))?;
         ack.await
             .map_err(|e| BackendError::Nats(format!("NATS ack agent event failed: {e}")))?;
+        Ok(())
+    }
+
+    pub async fn publish_scan_event(
+        &self,
+        org_id: Uuid,
+        event: &ScanEventPayload,
+    ) -> Result<(), BackendError> {
+        let subject = org_events_topic(org_id, EventTopic::Scans);
+        let payload = serde_json::to_vec(event)
+            .map_err(|e| BackendError::Internal(format!("serialize scan event: {e}")))?;
+        let ack = self
+            .js
+            .publish(subject, payload.into())
+            .await
+            .map_err(|e| BackendError::Nats(format!("NATS publish scan event failed: {e}")))?;
+        ack.await
+            .map_err(|e| BackendError::Nats(format!("NATS ack scan event failed: {e}")))?;
         Ok(())
     }
 }

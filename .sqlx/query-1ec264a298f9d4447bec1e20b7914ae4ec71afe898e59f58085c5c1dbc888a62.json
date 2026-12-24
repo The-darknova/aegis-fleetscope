@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                SELECT id, org_id, agent_id, policy_id, engine, status\n                FROM scan_jobs\n                WHERE org_id = $1 AND id = $2\n                LIMIT 1\n                ",
+  "query": "\n                SELECT\n                    sj.id,\n                    sj.org_id,\n                    sj.agent_id,\n                    a.host_group_id,\n                    sj.policy_id,\n                    sj.engine,\n                    sj.status\n                FROM scan_jobs AS sj\n                INNER JOIN agents AS a ON a.id = sj.agent_id AND a.org_id = sj.org_id\n                WHERE sj.org_id = $1 AND sj.id = $2\n                LIMIT 1\n                ",
   "describe": {
     "columns": [
       {
@@ -20,16 +20,21 @@
       },
       {
         "ordinal": 3,
-        "name": "policy_id",
+        "name": "host_group_id",
         "type_info": "Uuid"
       },
       {
         "ordinal": 4,
+        "name": "policy_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 5,
         "name": "engine",
         "type_info": "Text"
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "status",
         "type_info": "Text"
       }
@@ -44,10 +49,11 @@
       false,
       false,
       false,
+      true,
       false,
       false,
       false
     ]
   },
-  "hash": "a42b9d3af5fdb1d157ffb21833e679d5145fbbb86093bbe0739b2fd30d02c6f3"
+  "hash": "1ec264a298f9d4447bec1e20b7914ae4ec71afe898e59f58085c5c1dbc888a62"
 }

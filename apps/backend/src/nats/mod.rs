@@ -4,6 +4,7 @@ pub mod subjects;
 
 pub use publisher::{
     AgentEventPayload, NatsPublisher, RemediationResultEnvelope, ScanChunkEnvelope,
+    ScanEventPayload,
 };
 pub use streams::provision_streams;
 pub use subjects::{

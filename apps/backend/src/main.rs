@@ -156,7 +156,10 @@ async fn main() -> anyhow::Result<()> {
                 let _ = shutdown_tx.send(true);
             });
 
-            let scan_handler = Arc::new(DbScanIngestHandler::new(pool.clone()));
+            let scan_handler = Arc::new(DbScanIngestHandler::new(
+                pool.clone(),
+                Some(NatsPublisher::new(js.clone())),
+            ));
 
             tokio::try_join!(
                 run_scans_worker(js.clone(), scan_handler, shutdown_rx.clone()),

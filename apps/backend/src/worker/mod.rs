@@ -1,4 +1,5 @@
 pub mod chunk_assembler;
+pub mod drift;
 pub mod heartbeat;
 pub mod parsers;
 pub mod scan_ingestor;

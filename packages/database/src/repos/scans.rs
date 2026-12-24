@@ -12,6 +12,7 @@ pub struct ScanJobMeta {
     pub id: Uuid,
     pub org_id: Uuid,
     pub agent_id: Uuid,
+    pub host_group_id: Option<Uuid>,
     pub policy_id: Uuid,
     pub engine: String,
     pub status: String,
@@ -108,9 +109,17 @@ pub async fn get_scan_job(
         Box::pin(async move {
             let row = sqlx::query!(
                 r#"
-                SELECT id, org_id, agent_id, policy_id, engine, status
-                FROM scan_jobs
-                WHERE org_id = $1 AND id = $2
+                SELECT
+                    sj.id,
+                    sj.org_id,
+                    sj.agent_id,
+                    a.host_group_id,
+                    sj.policy_id,
+                    sj.engine,
+                    sj.status
+                FROM scan_jobs AS sj
+                INNER JOIN agents AS a ON a.id = sj.agent_id AND a.org_id = sj.org_id
+                WHERE sj.org_id = $1 AND sj.id = $2
                 LIMIT 1
                 "#,
                 org_id,
@@ -123,6 +132,7 @@ pub async fn get_scan_job(
                 id: r.id,
                 org_id: r.org_id,
                 agent_id: r.agent_id,
+                host_group_id: r.host_group_id,
                 policy_id: r.policy_id,
                 engine: r.engine,
                 status: r.status,
