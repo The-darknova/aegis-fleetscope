@@ -366,6 +366,150 @@ pub async fn verify_agent_cert_status(
     .await
 }
 
+#[derive(Debug, Clone)]
+pub struct AgentInventoryUpdate<'a> {
+    pub org_id: Uuid,
+    pub agent_id: Uuid,
+    pub hostname: &'a str,
+    pub kind: &'a str,
+    pub os_name: &'a str,
+    pub os_version: &'a str,
+    pub kernel_version: &'a str,
+    pub arch: &'a str,
+    pub agent_version: &'a str,
+    pub capabilities: &'a [String],
+    pub inventory: JsonValue,
+    pub occurred_at: DateTime<Utc>,
+}
+
+/// Updates `last_seen_at` and sets non-revoked status to `online` inside `with_tenant_tx`.
+pub async fn upsert_agent_heartbeat(
+    pool: &PgPool,
+    ctx: &TenantContext,
+    agent_id: Uuid,
+    occurred_at: DateTime<Utc>,
+) -> Result<()> {
+    let org_id = ctx.org_id;
+    with_tenant_tx(pool, ctx, move |tx| {
+        Box::pin(async move {
+            sqlx::query!(
+                r#"
+                UPDATE agents
+                SET
+                    last_seen_at = GREATEST(COALESCE(last_seen_at, $3), $3),
+                    status = CASE WHEN status = 'revoked' THEN 'revoked' ELSE 'online' END,
+                    updated_at = now()
+                WHERE org_id = $1
+                  AND id = $2
+                "#,
+                org_id,
+                agent_id,
+                occurred_at,
+            )
+            .execute(&mut **tx)
+            .await?;
+            Ok(())
+        })
+    })
+    .await
+}
+
+/// Updates agent OS/hardware/runtime inventory snapshot inside `with_tenant_tx`.
+pub async fn upsert_agent_inventory(
+    pool: &PgPool,
+    ctx: &TenantContext,
+    update: &AgentInventoryUpdate<'_>,
+) -> Result<()> {
+    let org_id = update.org_id;
+    let agent_id = update.agent_id;
+    let hostname = update.hostname.to_string();
+    let kind = update.kind.to_string();
+    let os_name = update.os_name.to_string();
+    let os_version = update.os_version.to_string();
+    let kernel_version = update.kernel_version.to_string();
+    let arch = update.arch.to_string();
+    let agent_version = update.agent_version.to_string();
+    let capabilities = update.capabilities.to_vec();
+    let inventory = update.inventory.clone();
+    let occurred_at = update.occurred_at;
+
+    with_tenant_tx(pool, ctx, move |tx| {
+        Box::pin(async move {
+            sqlx::query!(
+                r#"
+                UPDATE agents
+                SET
+                    hostname = COALESCE(NULLIF($3, ''), hostname),
+                    kind = CASE WHEN $4 IN ('linux_host', 'container_host', 'k8s_node') THEN $4 ELSE kind END,
+                    os_name = $5,
+                    os_version = $6,
+                    kernel_version = $7,
+                    arch = $8,
+                    agent_version = $9,
+                    capabilities = $10,
+                    inventory = $11,
+                    last_seen_at = GREATEST(COALESCE(last_seen_at, $12), $12),
+                    status = CASE WHEN status = 'revoked' THEN 'revoked' ELSE 'online' END,
+                    updated_at = now()
+                WHERE org_id = $1
+                  AND id = $2
+                "#,
+                org_id,
+                agent_id,
+                hostname,
+                kind,
+                os_name,
+                os_version,
+                kernel_version,
+                arch,
+                agent_version,
+                &capabilities,
+                inventory,
+                occurred_at,
+            )
+            .execute(&mut **tx)
+            .await?;
+            Ok(())
+        })
+    })
+    .await
+}
+
+/// Marks online agents whose `last_seen_at` is older than `stale_before` as `offline` per organization.
+pub async fn reap_stale_agents(pool: &PgPool, stale_before: DateTime<Utc>) -> Result<u64> {
+    let org_ids = sqlx::query_scalar!(r#"SELECT id FROM organizations"#)
+        .fetch_all(pool)
+        .await?;
+
+    let mut total_reaped: u64 = 0;
+    for org_id in org_ids {
+        let ctx = TenantContext::for_system(org_id);
+        let count = with_tenant_tx(pool, &ctx, move |tx| {
+            Box::pin(async move {
+                let res = sqlx::query!(
+                    r#"
+                    UPDATE agents
+                    SET status = 'offline', updated_at = now()
+                    WHERE org_id = $1
+                      AND status = 'online'
+                      AND last_seen_at IS NOT NULL
+                      AND last_seen_at < $2
+                    "#,
+                    org_id,
+                    stale_before,
+                )
+                .execute(&mut **tx)
+                .await?;
+                Ok::<u64, DatabaseError>(res.rows_affected())
+            })
+        })
+        .await?;
+        total_reaped = total_reaped.saturating_add(count);
+    }
+
+    Ok(total_reaped)
+}
+
 /// Inserts an append-only audit log entry inside an existing tenant transaction.
 pub async fn insert_audit_log_tx(
     tx: &mut Transaction<'static, Postgres>,

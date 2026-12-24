@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                UPDATE agents\n                SET\n                    last_seen_at = GREATEST(COALESCE(last_seen_at, $3), $3),\n                    status = CASE WHEN status = 'revoked' THEN 'revoked' ELSE 'online' END,\n                    updated_at = now()\n                WHERE org_id = $1\n                  AND id = $2\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "81515e4c41b0b401d676999b4933c5b0644b60f82c60839902356b4d2bf0cb27"
+}

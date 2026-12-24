@@ -1,6 +1,7 @@
 use std::sync::Arc;
+use std::time::Duration;
 
-use aegis_backend::config::{BackendConfig, PkiMode};
+use aegis_backend::config::{AppEnv, BackendConfig, PkiMode};
 use aegis_backend::crypto::remediation_signer::RemediationSigner;
 use aegis_backend::grpc::auth_interceptor::spawn_revocation_listener;
 use aegis_backend::grpc::tls::build_mtls_server_config;
@@ -9,8 +10,11 @@ use aegis_backend::nats::{provision_streams, NatsPublisher};
 use aegis_backend::pki::external::ExternalPkiIssuer;
 use aegis_backend::pki::internal_ca::InternalCaIssuer;
 use aegis_backend::pki::CertificateIssuer;
+use aegis_backend::seed::run_dev_seed;
+use aegis_backend::worker::heartbeat::{run_heartbeat_worker, run_stale_agent_reaper};
 use aegis_backend::worker::{run_scans_worker, LoggingScanHandler};
 use anyhow::Context;
+use chrono::Duration as ChronoDuration;
 use clap::{Parser, Subcommand};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -37,7 +41,7 @@ enum Command {
     ExportOpenapi,
     /// Apply embedded SQLx migrations under MIGRATOR_DATABASE_URL / DATABASE_URL
     Migrate,
-    /// Seed idempotent local development data (wired in Phase 7)
+    /// Seed idempotent local development data (only allowed when AEGIS_ENV=dev)
     Seed,
 }
 
@@ -61,6 +65,13 @@ async fn main() -> anyhow::Result<()> {
             let pool = aegis_database::migrator_pool(url).await?;
             aegis_database::migrate(&pool).await?;
             tracing::info!("database migrations applied successfully");
+        }
+        Command::Seed => {
+            if cfg.env != AppEnv::Dev {
+                anyhow::bail!("refusing to run dev seed outside AEGIS_ENV=dev");
+            }
+            let pool = aegis_database::app_pool(&cfg.database_url, 5).await?;
+            run_dev_seed(&pool).await?;
         }
         Command::Serve => {
             let pool = aegis_database::app_pool(&cfg.database_url, 20).await?;
@@ -131,6 +142,7 @@ async fn main() -> anyhow::Result<()> {
             serve_grpc_mtls(listener, tls_config, service, shutdown_rx).await?;
         }
         Command::Worker => {
+            let pool = aegis_database::app_pool(&cfg.database_url, 20).await?;
             let nats_client = async_nats::connect(&cfg.nats_url)
                 .await
                 .context("failed to connect to NATS")?;
@@ -143,13 +155,23 @@ async fn main() -> anyhow::Result<()> {
                 let _ = shutdown_tx.send(true);
             });
 
-            run_scans_worker(js, Arc::new(LoggingScanHandler), shutdown_rx).await?;
+            tokio::try_join!(
+                run_scans_worker(
+                    js.clone(),
+                    Arc::new(LoggingScanHandler),
+                    shutdown_rx.clone()
+                ),
+                run_heartbeat_worker(js, pool.clone(), shutdown_rx.clone()),
+                run_stale_agent_reaper(
+                    pool,
+                    ChronoDuration::seconds(90),
+                    Duration::from_secs(30),
+                    shutdown_rx,
+                ),
+            )?;
         }
         Command::ExportOpenapi => {
             anyhow::bail!("export-openapi is wired in Phase 5");
-        }
-        Command::Seed => {
-            anyhow::bail!("seed is wired in Phase 7");
         }
     }
 

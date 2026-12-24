@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                UPDATE agents\n                SET\n                    hostname = COALESCE(NULLIF($3, ''), hostname),\n                    kind = CASE WHEN $4 IN ('linux_host', 'container_host', 'k8s_node') THEN $4 ELSE kind END,\n                    os_name = $5,\n                    os_version = $6,\n                    kernel_version = $7,\n                    arch = $8,\n                    agent_version = $9,\n                    capabilities = $10,\n                    inventory = $11,\n                    last_seen_at = GREATEST(COALESCE(last_seen_at, $12), $12),\n                    status = CASE WHEN status = 'revoked' THEN 'revoked' ELSE 'online' END,\n                    updated_at = now()\n                WHERE org_id = $1\n                  AND id = $2\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "TextArray",
+        "Jsonb",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "05b82b2bbd4efe013f95b6733d469c5635961b0ccfc1e385d8e94b1bf2e6d8b2"
+}

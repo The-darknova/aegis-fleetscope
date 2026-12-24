@@ -6,4 +6,5 @@ pub mod error;
 pub mod grpc;
 pub mod nats;
 pub mod pki;
+pub mod seed;
 pub mod worker;

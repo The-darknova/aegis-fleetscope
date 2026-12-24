@@ -1,4 +1,5 @@
 pub mod chunk_assembler;
+pub mod heartbeat;
 
 use std::sync::Arc;
 

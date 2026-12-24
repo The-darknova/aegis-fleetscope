@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                    UPDATE agents\n                    SET status = 'offline', updated_at = now()\n                    WHERE org_id = $1\n                      AND status = 'online'\n                      AND last_seen_at IS NOT NULL\n                      AND last_seen_at < $2\n                    ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dc9c410e2aaed4f3e67cf7456509ab475c4733a4d1b81de3b1d5f5522b844c09"
+}

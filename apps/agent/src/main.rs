@@ -1,12 +1,15 @@
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU32;
+use std::sync::Arc;
 
 use aegis_agent::config::AgentConfig;
 use aegis_agent::control::{
     create_bounded_dispatch_channels, run_control_stream_actor, BOUNDED_CHANNEL_CAPACITY,
 };
 use aegis_agent::identity::{ensure_enrolled, spawn_renewal_actor};
+use aegis_agent::inventory::{collect_host_metadata, spawn_telemetry_actor};
 use aegis_agent::storage::AgentStorage;
-use aegis_proto::aegis::v1::{AgentMessage, HostMetadata};
+use aegis_proto::aegis::v1::AgentMessage;
 use anyhow::Context;
 use clap::Parser;
 use tokio::sync::{mpsc, watch};
@@ -36,20 +39,8 @@ async fn main() -> anyhow::Result<()> {
     let cfg = AgentConfig::load(cli.config.as_deref()).context("failed to load agent config")?;
     let storage = AgentStorage::new(&cfg.state_dir);
 
-    let hostname = cfg
-        .hostname_override
-        .clone()
-        .unwrap_or_else(|| "aegis-host".to_string());
-    let host_meta = HostMetadata {
-        hostname: hostname.clone(),
-        kind: cfg.host_kind.clone(),
-        os_name: std::env::consts::OS.to_string(),
-        os_version: String::new(),
-        kernel_version: String::new(),
-        arch: std::env::consts::ARCH.to_string(),
-        agent_version: env!("CARGO_PKG_VERSION").to_string(),
-        capabilities: Vec::new(),
-    };
+    let host_meta = collect_host_metadata(&cfg);
+    let hostname = host_meta.hostname.clone();
 
     let initial_state = ensure_enrolled(&cfg, &storage, host_meta).await?;
     let (state_tx, state_rx) = watch::channel(initial_state);
@@ -70,6 +61,15 @@ async fn main() -> anyhow::Result<()> {
 
     let (dispatch_txs, mut dispatch_rxs) = create_bounded_dispatch_channels();
     let (outbound_tx, outbound_rx) = mpsc::channel::<AgentMessage>(BOUNDED_CHANNEL_CAPACITY);
+    let active_jobs = Arc::new(AtomicU32::new(0));
+
+    let _telemetry_handle = spawn_telemetry_actor(
+        cfg.clone(),
+        state_rx.clone(),
+        active_jobs,
+        outbound_tx.clone(),
+        shutdown_rx.clone(),
+    );
 
     // Drain scan/remediation/cancel dispatch channels until Phase 4 & 6 worker actors are wired.
     tokio::spawn(async move {

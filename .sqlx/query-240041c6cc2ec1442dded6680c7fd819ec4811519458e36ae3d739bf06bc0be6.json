@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO organizations (id, slug, name, require_two_person_remediation)\n        VALUES ($1, 'aegis-dev', 'Aegis Dev Org', false)\n        ON CONFLICT (slug) DO UPDATE SET updated_at = now()\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "240041c6cc2ec1442dded6680c7fd819ec4811519458e36ae3d739bf06bc0be6"
+}
