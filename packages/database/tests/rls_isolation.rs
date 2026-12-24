@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use aegis_database::{
@@ -9,6 +10,8 @@ use testcontainers::core::ContainerAsync;
 use testcontainers::runners::AsyncRunner;
 use testcontainers::ImageExt;
 use testcontainers_modules::postgres::Postgres as PostgresImage;
+use tokio::sync::Barrier;
+use tokio::task::JoinSet;
 use uuid::Uuid;
 
 const INIT_ROLES_SQL: &str = include_str!("../../../deploy/compose/init-roles.sql");
@@ -81,7 +84,7 @@ async fn wait_for_pool(url: &str, max_conns: u32, is_migrator: bool) -> PgPool {
     );
 }
 
-async fn start_timescaledb() -> (ContainerAsync<PostgresImage>, PgPool, PgPool) {
+async fn start_timescaledb() -> (ContainerAsync<PostgresImage>, PgPool, PgPool, String) {
     let container = PostgresImage::default()
         .with_db_name("aegis_fleetscope")
         .with_user("postgres")
@@ -111,7 +114,7 @@ async fn start_timescaledb() -> (ContainerAsync<PostgresImage>, PgPool, PgPool) 
     // max_connections = 1 guarantees pooled connection reuse checks hit the exact same session.
     let app = wait_for_pool(&app_url, 1, false).await;
 
-    (container, migrator, app)
+    (container, migrator, app, app_url)
 }
 
 fn assert_pg_sqlstate(err: DatabaseError, expected_code: &str, context: &str) {
@@ -692,9 +695,27 @@ async fn attempt_cross_tenant_update_and_delete(
 
 #[tokio::test]
 async fn rls_isolation_across_all_tenant_tables() {
-    let (_container, migrator, app) = start_timescaledb().await;
+    let (_container, migrator, app, _app_url) = start_timescaledb().await;
 
-    // 1. Verify aegis_app role privileges (no superuser, no bypassrls) and FORCE RLS on all 13 tables.
+    // 1. Verify role privileges:
+    //    - aegis_migrator: NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS
+    //    - aegis_app:      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS
+    let (mig_super, mig_createdb, mig_createrole, mig_bypassrls): (bool, bool, bool, bool) =
+        sqlx::query_as(
+            "SELECT rolsuper, rolcreatedb, rolcreaterole, rolbypassrls
+             FROM pg_roles WHERE rolname = 'aegis_migrator'",
+        )
+        .fetch_one(&migrator)
+        .await
+        .expect("query aegis_migrator role flags");
+    assert!(!mig_super, "aegis_migrator must not be SUPERUSER");
+    assert!(!mig_createdb, "aegis_migrator must not have CREATEDB");
+    assert!(!mig_createrole, "aegis_migrator must not have CREATEROLE");
+    assert!(
+        mig_bypassrls,
+        "aegis_migrator must have BYPASSRLS for SECURITY DEFINER pre-tenant lookups"
+    );
+
     let (rolsuper, rolcreatedb, rolcreaterole, rolbypassrls): (bool, bool, bool, bool) =
         sqlx::query_as(
             "SELECT rolsuper, rolcreatedb, rolcreaterole, rolbypassrls
@@ -923,4 +944,306 @@ async fn rls_isolation_across_all_tenant_tables() {
     })
     .await
     .expect("audit_logs row still present");
+}
+
+#[tokio::test]
+async fn pre_tenant_security_definer_lookups_and_token_race() {
+    let (_container, migrator, _single_app, app_url) = start_timescaledb().await;
+    let app = wait_for_pool(&app_url, 16, false).await;
+
+    let org_id = Uuid::new_v4();
+    let user_id = Uuid::new_v4();
+    let host_group_id = Uuid::new_v4();
+    let refresh_id = Uuid::new_v4();
+    let family_id = Uuid::new_v4();
+    let now = Utc::now();
+
+    let oidc_cfg = serde_json::json!({
+        "issuer": "https://idp.example.test/default",
+        "client_id": "aegis-web",
+        "role_map": { "aegis-owners": "owner" }
+    });
+
+    sqlx::query(
+        "INSERT INTO organizations (id, slug, name, oidc_config)
+         VALUES ($1, 'org-pretenant', 'Org Pretenant', $2)",
+    )
+    .bind(org_id)
+    .bind(&oidc_cfg)
+    .execute(&migrator)
+    .await
+    .expect("seed org");
+
+    // Verify users_email_lowercase_chk rejects uppercase email inserts.
+    let upper_email_err: DatabaseError = sqlx::query(
+        "INSERT INTO users (id, email, display_name, auth_provider)
+         VALUES ($1, 'UPPER@ORGA.TEST', 'Upper User', 'local')",
+    )
+    .bind(Uuid::new_v4())
+    .execute(&migrator)
+    .await
+    .expect_err("uppercase email must violate users_email_lowercase_chk")
+    .into();
+    assert_pg_sqlstate(upper_email_err, "23514", "users_email_lowercase_chk");
+
+    sqlx::query(
+        "INSERT INTO users (id, email, display_name, password_hash, auth_provider, is_active)
+         VALUES ($1, 'alice@orga.test', 'Alice', '$argon2id$v=19$m=19456,t=2,p=1$stub', 'local', true)",
+    )
+    .bind(user_id)
+    .execute(&migrator)
+    .await
+    .expect("seed lowercase user");
+
+    let refresh_hash = vec![42_u8; 32];
+    sqlx::query(
+        "INSERT INTO refresh_tokens (id, user_id, org_id, token_hash, family_id, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(refresh_id)
+    .bind(user_id)
+    .bind(org_id)
+    .bind(&refresh_hash)
+    .bind(family_id)
+    .bind(now + ChronoDuration::days(7))
+    .execute(&migrator)
+    .await
+    .expect("seed refresh token");
+
+    let ctx = TenantContext::for_user(org_id, user_id, OrgRole::Owner, vec![]);
+    let single_use_token_id = Uuid::new_v4();
+    let single_use_hash = vec![77_u8; 32];
+    let expired_hash = vec![78_u8; 32];
+    let revoked_hash = vec![79_u8; 32];
+
+    let single_use_hash_for_seed = single_use_hash.clone();
+    let expired_hash_for_seed = expired_hash.clone();
+    let revoked_hash_for_seed = revoked_hash.clone();
+    with_tenant_tx(&app, &ctx, |tx| {
+        Box::pin(async move {
+            sqlx::query("INSERT INTO host_groups (id, org_id, name) VALUES ($1, $2, 'edge-prod')")
+                .bind(host_group_id)
+                .bind(org_id)
+                .execute(&mut **tx)
+                .await?;
+
+            sqlx::query(
+                "INSERT INTO org_memberships (org_id, user_id, role, allowed_host_group_ids)
+                 VALUES ($1, $2, 'owner', $3)",
+            )
+            .bind(org_id)
+            .bind(user_id)
+            .bind(vec![host_group_id])
+            .execute(&mut **tx)
+            .await?;
+
+            // Valid single-use token
+            sqlx::query(
+                "INSERT INTO enrollment_tokens (id, org_id, host_group_id, label, token_hash, max_uses, expires_at, created_by)
+                 VALUES ($1, $2, $3, 'single-use', $4, 1, $5, $6)",
+            )
+            .bind(single_use_token_id)
+            .bind(org_id)
+            .bind(host_group_id)
+            .bind(single_use_hash_for_seed)
+            .bind(now + ChronoDuration::hours(1))
+            .bind(user_id)
+            .execute(&mut **tx)
+            .await?;
+
+            // Expired token
+            sqlx::query(
+                "INSERT INTO enrollment_tokens (org_id, host_group_id, label, token_hash, max_uses, expires_at, created_by)
+                 VALUES ($1, $2, 'expired', $3, 5, $4, $5)",
+            )
+            .bind(org_id)
+            .bind(host_group_id)
+            .bind(expired_hash_for_seed)
+            .bind(now - ChronoDuration::minutes(5))
+            .bind(user_id)
+            .execute(&mut **tx)
+            .await?;
+
+            // Revoked token
+            sqlx::query(
+                "INSERT INTO enrollment_tokens (org_id, host_group_id, label, token_hash, max_uses, expires_at, revoked_at, created_by)
+                 VALUES ($1, $2, 'revoked', $3, 5, $4, $5, $6)",
+            )
+            .bind(org_id)
+            .bind(host_group_id)
+            .bind(revoked_hash_for_seed)
+            .bind(now + ChronoDuration::hours(1))
+            .bind(now - ChronoDuration::seconds(10))
+            .bind(user_id)
+            .execute(&mut **tx)
+            .await?;
+
+            Ok::<(), DatabaseError>(())
+        })
+    })
+    .await
+    .expect("seed host_group, membership, and enrollment tokens");
+
+    // Sanity check: direct SELECT on org_memberships and enrollment_tokens with app.current_org_id
+    // unset returns 0 rows because FORCE ROW LEVEL SECURITY is active for aegis_app.
+    assert_eq!(count_table_on_pool(&app, "org_memberships").await, 0);
+    assert_eq!(count_table_on_pool(&app, "enrollment_tokens").await, 0);
+
+    // 1. aegis_lookup_user_for_login (case-insensitive email lookup with app.current_org_id unset)
+    #[derive(sqlx::FromRow)]
+    struct LoginRow {
+        user_id: Uuid,
+        email: String,
+        display_name: String,
+        password_hash: Option<String>,
+        auth_provider: String,
+        oidc_issuer: Option<String>,
+        oidc_subject: Option<String>,
+        is_active: bool,
+    }
+
+    let login_row: Option<LoginRow> = sqlx::query_as(
+        "SELECT user_id, email, display_name, password_hash, auth_provider, oidc_issuer, oidc_subject, is_active
+         FROM aegis_lookup_user_for_login($1)",
+    )
+    .bind("ALICE@ORGA.TEST")
+    .fetch_optional(&app)
+    .await
+    .expect("call aegis_lookup_user_for_login");
+    let login_row = login_row.expect("aegis_lookup_user_for_login must match case-insensitively");
+    assert_eq!(login_row.user_id, user_id);
+    assert_eq!(login_row.email, "alice@orga.test");
+    assert_eq!(login_row.display_name, "Alice");
+    assert!(login_row.password_hash.is_some());
+    assert_eq!(login_row.auth_provider, "local");
+    assert!(login_row.oidc_issuer.is_none());
+    assert!(login_row.oidc_subject.is_none());
+    assert!(login_row.is_active);
+
+    // 2. aegis_lookup_user_memberships (bypasses FORCE RLS on org_memberships via row_security=off)
+    let memberships: Vec<(Uuid, String, String, String, Vec<Uuid>)> = sqlx::query_as(
+        "SELECT org_id, org_slug, org_name, role, allowed_host_group_ids
+         FROM aegis_lookup_user_memberships($1)",
+    )
+    .bind(user_id)
+    .fetch_all(&app)
+    .await
+    .expect("call aegis_lookup_user_memberships");
+    assert_eq!(memberships.len(), 1);
+    assert_eq!(memberships[0].0, org_id);
+    assert_eq!(memberships[0].1, "org-pretenant");
+    assert_eq!(memberships[0].2, "Org Pretenant");
+    assert_eq!(memberships[0].3, "owner");
+    assert_eq!(memberships[0].4, vec![host_group_id]);
+
+    // 3. aegis_lookup_refresh_token
+    #[derive(sqlx::FromRow)]
+    struct RefreshTokenRow {
+        id: Uuid,
+        user_id: Uuid,
+        org_id: Uuid,
+        family_id: Uuid,
+        expires_at: chrono::DateTime<Utc>,
+        revoked_at: Option<chrono::DateTime<Utc>>,
+    }
+
+    let rt_row: Option<RefreshTokenRow> = sqlx::query_as(
+        "SELECT id, user_id, org_id, family_id, expires_at, revoked_at
+         FROM aegis_lookup_refresh_token($1)",
+    )
+    .bind(&refresh_hash)
+    .fetch_optional(&app)
+    .await
+    .expect("call aegis_lookup_refresh_token");
+    let rt_row = rt_row.expect("aegis_lookup_refresh_token must find seeded token");
+    assert_eq!(rt_row.id, refresh_id);
+    assert_eq!(rt_row.user_id, user_id);
+    assert_eq!(rt_row.org_id, org_id);
+    assert_eq!(rt_row.family_id, family_id);
+    assert!(rt_row.expires_at > now);
+    assert!(rt_row.revoked_at.is_none());
+
+    // 4. aegis_lookup_org_oidc_config
+    let oidc_row: Option<(Uuid, String, Option<serde_json::Value>)> = sqlx::query_as(
+        "SELECT org_id, org_slug, oidc_config FROM aegis_lookup_org_oidc_config($1)",
+    )
+    .bind("org-pretenant")
+    .fetch_optional(&app)
+    .await
+    .expect("call aegis_lookup_org_oidc_config");
+    let (oidc_org_id, oidc_slug, oidc_val) =
+        oidc_row.expect("aegis_lookup_org_oidc_config must find seeded org");
+    assert_eq!(oidc_org_id, org_id);
+    assert_eq!(oidc_slug, "org-pretenant");
+    assert_eq!(oidc_val, Some(oidc_cfg));
+
+    // 5. aegis_consume_enrollment_token: expired & revoked return 0 rows, and 8 concurrent callers
+    //    racing for a max_uses = 1 token yield exactly 1 winner and 7 empty results.
+    let expired_res: Option<(Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
+        "SELECT token_id, org_id, host_group_id FROM aegis_consume_enrollment_token($1)",
+    )
+    .bind(&expired_hash)
+    .fetch_optional(&app)
+    .await
+    .expect("consume expired token");
+    assert!(expired_res.is_none(), "expired token must be rejected");
+
+    let revoked_res: Option<(Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
+        "SELECT token_id, org_id, host_group_id FROM aegis_consume_enrollment_token($1)",
+    )
+    .bind(&revoked_hash)
+    .fetch_optional(&app)
+    .await
+    .expect("consume revoked token");
+    assert!(revoked_res.is_none(), "revoked token must be rejected");
+
+    let callers = 8;
+    let barrier = Arc::new(Barrier::new(callers));
+    let mut set = JoinSet::new();
+    for _ in 0..callers {
+        let pool = app.clone();
+        let hash = single_use_hash.clone();
+        let gate = Arc::clone(&barrier);
+        set.spawn(async move {
+            gate.wait().await;
+            sqlx::query_as::<_, (Uuid, Uuid, Option<Uuid>)>(
+                "SELECT token_id, org_id, host_group_id FROM aegis_consume_enrollment_token($1)",
+            )
+            .bind(hash)
+            .fetch_optional(&pool)
+            .await
+            .expect("concurrent aegis_consume_enrollment_token query")
+        });
+    }
+
+    let mut winners = Vec::new();
+    let mut losers = 0usize;
+    while let Some(joined) = set.join_next().await {
+        match joined.expect("task panicked") {
+            Some(row) => winners.push(row),
+            None => losers += 1,
+        }
+    }
+
+    assert_eq!(winners.len(), 1, "exactly 1 concurrent caller must win");
+    assert_eq!(losers, callers - 1, "all other 7 callers must get 0 rows");
+    assert_eq!(
+        winners[0],
+        (single_use_token_id, org_id, Some(host_group_id))
+    );
+
+    let used_count: i32 = with_tenant_tx(&app, &ctx, |tx| {
+        Box::pin(async move {
+            let count = sqlx::query_scalar::<_, i32>(
+                "SELECT used_count FROM enrollment_tokens WHERE id = $1",
+            )
+            .bind(single_use_token_id)
+            .fetch_one(&mut **tx)
+            .await?;
+            Ok::<i32, DatabaseError>(count)
+        })
+    })
+    .await
+    .expect("verify enrollment_tokens.used_count");
+    assert_eq!(used_count, 1);
 }
