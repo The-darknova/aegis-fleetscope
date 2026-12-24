@@ -81,14 +81,14 @@
 
 ---
 
-## Phase 6: Human-Approved Signed Remediation
+## Phase 6: Human-Approved Signed Remediation (COMPLETE)
 **Goal**: Safe, auditable, cryptographically signed remediation workflow end-to-end.
-- [ ] Implement `remediation_requests` creation (`dry_run` supported), rejection, and approval endpoints (enforce `require_two_person_remediation` when enabled)
-- [ ] Sign canonical remediation payload with Ed25519 + `kid` on approval and persist `audit_logs`
-- [ ] Dispatch signed `RemediationCommand` over NATS -> Tonic `ControlStream`
-- [ ] Implement agent verifier (signature, `kid`, `org_id`/`agent_id` match, expiry, persisted nonce replay protection)
-- [ ] Implement allowlisted executors: `oscap_rule` (`oscap xccdf eval --remediate` validated profile/rule) and `builtin_fixer` registry (zero arbitrary shell)
-- [ ] Persist `remediation_executions` and emit `remediation.updated` SSE events
+- [x] Implement `remediation_requests` creation (`dry_run` supported), rejection, and approval endpoints (enforce `require_two_person_remediation` when enabled)
+- [x] Sign canonical remediation payload with Ed25519 + `kid` on approval and persist `audit_logs`
+- [x] Dispatch signed `RemediationCommand` over NATS -> Tonic `ControlStream`
+- [x] Implement agent verifier (signature, `kid`, `org_id`/`agent_id` match, expiry, persisted nonce replay protection)
+- [x] Implement allowlisted executors: `oscap_rule` (`oscap xccdf eval --remediate` validated profile/rule) and `builtin_fixer` registry (zero arbitrary shell)
+- [x] Persist `remediation_executions` and emit `remediation.updated` SSE events
 
 **Exit Gate**: Negative security tests prove tampered, expired, replayed, wrong-agent, and unallowlisted commands are rejected; happy-path dry-run + approved apply execute and record append-only audit logs.
 
