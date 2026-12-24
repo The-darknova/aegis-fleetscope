@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<arf:asset-report-collection xmlns:arf="http://scap.nist.gov/schema/asset-reporting-format/1.1"
+                              xmlns:xccdf="http://checklists.nist.gov/xccdf/1.2">
+  <arf:report-requests>
+    <arf:report-request id="req-1">
+      <arf:content>
+        <xccdf:Benchmark id="xccdf_org.ssgproject.content_benchmark_LINUX">
+          <xccdf:Rule id="xccdf_org.ssgproject.content_rule_sshd_disable_root_login" severity="high">
+            <xccdf:title>Disable SSH Root Login</xccdf:title>
+            <xccdf:fix system="urn:xccdf:fix:script:sh">PermitRootLogin no</xccdf:fix>
+          </xccdf:Rule>
+          <xccdf:Rule id="xccdf_org.ssgproject.content_rule_sysctl_net_ipv4_ip_forward" severity="medium">
+            <xccdf:title>Disable IPv4 Forwarding</xccdf:title>
+            <xccdf:fix system="urn:xccdf:fix:script:ansible">net.ipv4.ip_forward = 0</xccdf:fix>
+          </xccdf:Rule>
+          <xccdf:Rule id="xccdf_org.ssgproject.content_rule_file_permissions_etc_shadow" severity="high">
+            <xccdf:title>Verify Permissions on /etc/shadow</xccdf:title>
+          </xccdf:Rule>
+          <xccdf:Rule id="xccdf_org.ssgproject.content_rule_ensure_gpgcheck_globally_activated" severity="low">
+            <xccdf:title>Ensure gpgcheck Enabled</xccdf:title>
+          </xccdf:Rule>
+          <xccdf:Rule id="xccdf_org.ssgproject.content_rule_selinux_state" severity="medium">
+            <xccdf:title>Ensure SELinux State is Enforcing</xccdf:title>
+          </xccdf:Rule>
+        </xccdf:Benchmark>
+      </arf:content>
+    </arf:report-request>
+  </arf:report-requests>
+  <arf:reports>
+    <arf:report id="xccdf1">
+      <arf:content>
+        <xccdf:TestResult id="xccdf_org.open-scap_testresult_cis" start-time="2026-12-24T04:00:00Z" end-time="2026-12-24T04:01:00Z">
+          <xccdf:rule-result idref="xccdf_org.ssgproject.content_rule_sshd_disable_root_login" severity="high">
+            <xccdf:result>fail</xccdf:result>
+          </xccdf:rule-result>
+          <xccdf:rule-result idref="xccdf_org.ssgproject.content_rule_sysctl_net_ipv4_ip_forward" severity="medium">
+            <xccdf:result>fail</xccdf:result>
+          </xccdf:rule-result>
+          <xccdf:rule-result idref="xccdf_org.ssgproject.content_rule_file_permissions_etc_shadow" severity="high">
+            <xccdf:result>pass</xccdf:result>
+          </xccdf:rule-result>
+          <xccdf:rule-result idref="xccdf_org.ssgproject.content_rule_ensure_gpgcheck_globally_activated" severity="low">
+            <xccdf:result>fixed</xccdf:result>
+          </xccdf:rule-result>
+          <xccdf:rule-result idref="xccdf_org.ssgproject.content_rule_selinux_state" severity="medium">
+            <xccdf:result>notapplicable</xccdf:result>
+          </xccdf:rule-result>
+          <xccdf:score system="urn:xccdf:scoring:default" maximum="100">50.0</xccdf:score>
+        </xccdf:TestResult>
+      </arf:content>
+    </arf:report>
+  </arf:reports>
+</arf:asset-report-collection>

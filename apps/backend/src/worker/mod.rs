@@ -1,5 +1,6 @@
 pub mod chunk_assembler;
 pub mod heartbeat;
+pub mod parsers;
 
 use std::sync::Arc;
 
