@@ -3,9 +3,23 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
-    "lint": "echo '[Phase 5 pending] api-client lint placeholder'",
-    "typecheck": "echo '[Phase 5 pending] api-client typecheck placeholder'",
-    "test": "echo '[Phase 5 pending] api-client test placeholder'"
+    "codegen": "openapi-typescript ../openapi/openapi.json -o src/schema.d.ts",
+    "lint": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.71.1",
+    "openapi-fetch": "^0.13.5"
+  },
+  "devDependencies": {
+    "openapi-typescript": "^7.6.1",
+    "typescript": "^5.8.2"
   }
 }

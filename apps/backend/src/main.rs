@@ -44,8 +44,12 @@ enum Command {
     Serve,
     /// Run the NATS JetStream background ingestion worker
     Worker,
-    /// Export deterministic OpenAPI 3.1 JSON (wired in Phase 5)
-    ExportOpenapi,
+    /// Export deterministic OpenAPI 3.1 JSON
+    ExportOpenapi {
+        /// Optional output file path (prints to stdout if omitted)
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
     /// Apply embedded SQLx migrations under MIGRATOR_DATABASE_URL / DATABASE_URL
     Migrate,
     /// Seed idempotent local development data (only allowed when AEGIS_ENV=dev)
@@ -61,6 +65,25 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let cli = Cli::parse();
+
+    if let Command::ExportOpenapi { out } = &cli.command {
+        use utoipa::OpenApi;
+        let doc = aegis_backend::http::openapi::ApiDoc::openapi();
+        let mut json = serde_json::to_string_pretty(&doc)
+            .context("failed to serialize OpenAPI 3.1 document")?;
+        json.push('\n');
+        if let Some(path) = out {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(path, json.as_bytes())
+                .with_context(|| format!("failed to write OpenAPI spec to {}", path.display()))?;
+        } else {
+            print!("{json}");
+        }
+        return Ok(());
+    }
+
     let cfg = BackendConfig::from_env().context("failed to load backend configuration")?;
 
     match cli.command {
@@ -233,9 +256,7 @@ async fn main() -> anyhow::Result<()> {
                 ),
             )?;
         }
-        Command::ExportOpenapi => {
-            anyhow::bail!("export-openapi is wired in Phase 5");
-        }
+        Command::ExportOpenapi { .. } => unreachable!("handled prior to config loading"),
     }
 
     Ok(())

@@ -28,14 +28,19 @@ migrate: ## Apply SQLx database migrations under aegis_migrator
 		echo "[Phase 1 pending] No SQL migrations in packages/database/migrations yet."; \
 	fi
 
-codegen: ## Export OpenAPI 3.1 spec and regenerate TypeScript client (wired in Phase 5)
-	@echo "[Phase 5 pending] OpenAPI/TypeScript codegen not yet wired."
+codegen: ## Export OpenAPI 3.1 spec and regenerate TypeScript client
+	@mkdir -p packages/openapi
+	@SQLX_OFFLINE=true cargo run --quiet -p aegis-backend -- export-openapi --out packages/openapi/openapi.json
+	@pnpm --dir packages/api-client codegen
 
 lint: ## Run linters, formatting checks, and typechecks
 	@if [ -f Cargo.toml ]; then \
 		cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings; \
 	else \
 		echo "[spec-only baseline] No Cargo.toml yet (Phase 1)."; \
+	fi
+	@if [ -f packages/api-client/package.json ]; then \
+		pnpm --dir packages/api-client typecheck; \
 	fi
 	@if [ -f apps/dashboard/package.json ]; then \
 		pnpm --dir apps/dashboard lint && pnpm --dir apps/dashboard typecheck; \
