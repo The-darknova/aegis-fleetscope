@@ -1,0 +1,11 @@
+{
+  "name": "@aegis/dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "echo '[Phase 7 pending] dashboard lint placeholder'",
+    "typecheck": "echo '[Phase 7 pending] dashboard typecheck placeholder'",
+    "test": "echo '[Phase 7 pending] dashboard test placeholder'"
+  }
+}
