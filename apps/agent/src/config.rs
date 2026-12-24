@@ -43,6 +43,7 @@ pub struct AgentConfig {
     pub host_kind: String,
     pub hostname_override: Option<String>,
     pub oscap_bin: PathBuf,
+    pub oscap_remediation_content: PathBuf,
     pub trivy_bin: PathBuf,
 }
 
@@ -62,6 +63,9 @@ impl Default for AgentConfig {
             host_kind: "linux_host".to_string(),
             hostname_override: None,
             oscap_bin: PathBuf::from("oscap"),
+            oscap_remediation_content: PathBuf::from(
+                "/usr/share/xml/scap/ssg/content/ssg-ubuntu2404-ds.xml",
+            ),
             trivy_bin: PathBuf::from("trivy"),
         }
     }
@@ -142,6 +146,9 @@ impl AgentConfig {
         }
         if let Some(val) = non_empty(env_fn("AEGIS_AGENT_OSCAP_BIN")) {
             cfg.oscap_bin = PathBuf::from(val);
+        }
+        if let Some(val) = non_empty(env_fn("AEGIS_AGENT_OSCAP_REMEDIATION_CONTENT")) {
+            cfg.oscap_remediation_content = PathBuf::from(val);
         }
         if let Some(val) = non_empty(env_fn("AEGIS_AGENT_TRIVY_BIN")) {
             cfg.trivy_bin = PathBuf::from(val);

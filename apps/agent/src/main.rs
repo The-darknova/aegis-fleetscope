@@ -8,6 +8,8 @@ use aegis_agent::control::{
 };
 use aegis_agent::identity::{ensure_enrolled, spawn_renewal_actor};
 use aegis_agent::inventory::{collect_host_metadata, spawn_telemetry_actor};
+use aegis_agent::remediation::nonce_store::NonceStore;
+use aegis_agent::remediation::spawn_remediation_worker_actor;
 use aegis_agent::scanners::spawn_scan_worker_actor;
 use aegis_agent::storage::AgentStorage;
 use aegis_proto::aegis::v1::AgentMessage;
@@ -47,6 +49,9 @@ async fn main() -> anyhow::Result<()> {
 
     let storage = AgentStorage::new(&cfg.state_dir);
     let hostname = host_meta.hostname.clone();
+    let nonce_store = NonceStore::load(storage.nonces_path())
+        .await
+        .context("failed to load remediation nonce store")?;
 
     let initial_state = ensure_enrolled(&cfg, &storage, host_meta).await?;
     let (state_tx, state_rx) = watch::channel(initial_state);
@@ -65,7 +70,7 @@ async fn main() -> anyhow::Result<()> {
         shutdown_rx.clone(),
     );
 
-    let (dispatch_txs, mut dispatch_rxs) = create_bounded_dispatch_channels();
+    let (dispatch_txs, dispatch_rxs) = create_bounded_dispatch_channels();
     let (outbound_tx, outbound_rx) = mpsc::channel::<AgentMessage>(BOUNDED_CHANNEL_CAPACITY);
     let active_jobs = Arc::new(AtomicU32::new(0));
 
@@ -80,22 +85,37 @@ async fn main() -> anyhow::Result<()> {
     let _scan_handle = spawn_scan_worker_actor(
         cfg.clone(),
         dispatch_rxs.scan_rx,
+        active_jobs.clone(),
+        outbound_tx.clone(),
+        shutdown_rx.clone(),
+    );
+
+    let _remediation_handle = spawn_remediation_worker_actor(
+        cfg.clone(),
+        state_rx.clone(),
+        nonce_store,
+        dispatch_rxs.remediation_rx,
         active_jobs,
         outbound_tx.clone(),
         shutdown_rx.clone(),
     );
 
-    // Drain remediation/cancel dispatch channels until Phase 6 executor is wired.
+    let mut cancel_rx = dispatch_rxs.cancel_rx;
+    let mut cancel_shutdown = shutdown_rx.clone();
     tokio::spawn(async move {
         loop {
             tokio::select! {
-                Some(cmd) = dispatch_rxs.remediation_rx.recv() => {
-                    tracing::info!(remediation_request_id = %cmd.remediation_request_id, "received RemediationCommand (Phase 6 executor pending)");
+                _ = cancel_shutdown.changed() => {
+                    if *cancel_shutdown.borrow() {
+                        break;
+                    }
                 }
-                Some(cmd) = dispatch_rxs.cancel_rx.recv() => {
+                maybe_cmd = cancel_rx.recv() => {
+                    let Some(cmd) = maybe_cmd else {
+                        break;
+                    };
                     tracing::info!(command_id = %cmd.command_id, "received CancelCommand");
                 }
-                else => break,
             }
         }
     });

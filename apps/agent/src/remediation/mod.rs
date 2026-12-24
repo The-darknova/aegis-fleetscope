@@ -1,12 +1,21 @@
+pub mod fixers;
 pub mod nonce_store;
 
-use aegis_proto::aegis::v1::RemediationCommand;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+
+use aegis_proto::aegis::v1::{
+    agent_message, AgentMessage, CommandAck, RemediationCommand, RemediationResult,
+};
 use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use thiserror::Error;
+use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
+use crate::config::AgentConfig;
 use crate::storage::PersistedAgentState;
+use fixers::{execute_verified_remediation, FixerPaths};
 use nonce_store::{NonceStore, NonceStoreError};
 
 pub const REMEDIATION_PAYLOAD_VERSION: &[u8] = b"aegis.remediation.v1";
@@ -240,6 +249,105 @@ impl RemediationVerifier {
             expires_at,
         })
     }
+}
+
+pub async fn handle_remediation_command(
+    cfg: &AgentConfig,
+    fixer_paths: &FixerPaths,
+    state: &PersistedAgentState,
+    nonce_store: &NonceStore,
+    cmd: RemediationCommand,
+    outbound_tx: &mpsc::Sender<AgentMessage>,
+) {
+    let verifier = RemediationVerifier;
+    let verified = match verifier
+        .verify_and_record_nonce(&cmd, state, nonce_store, Utc::now())
+        .await
+    {
+        Ok(v) => v,
+        Err(err) => {
+            tracing::warn!(
+                remediation_request_id = %cmd.remediation_request_id,
+                error = %err,
+                "rejected RemediationCommand before execution"
+            );
+            let _ = outbound_tx
+                .send(AgentMessage {
+                    payload: Some(agent_message::Payload::Ack(CommandAck {
+                        command_id: cmd.remediation_request_id,
+                        accepted: false,
+                        message: err.to_string(),
+                    })),
+                })
+                .await;
+            return;
+        }
+    };
+
+    let outcome = execute_verified_remediation(cfg, fixer_paths, &verified).await;
+    let result_msg = AgentMessage {
+        payload: Some(agent_message::Payload::RemediationResult(
+            RemediationResult {
+                remediation_request_id: verified.remediation_request_id.hyphenated().to_string(),
+                nonce: verified.nonce,
+                dry_run: outcome.dry_run,
+                exit_code: outcome.exit_code,
+                changed: outcome.changed,
+                output_summary: outcome.output_summary,
+                output_sha256: outcome.output_sha256,
+                started_at: outcome.started_at,
+                completed_at: outcome.completed_at,
+            },
+        )),
+    };
+
+    if outbound_tx.send(result_msg).await.is_err() {
+        tracing::warn!(
+            remediation_request_id = %verified.remediation_request_id,
+            "outbound ControlStream channel closed before RemediationResult could be sent"
+        );
+    }
+}
+
+/// Spawns the remediation worker actor consuming bounded `RemediationCommand`s from `ControlStream`.
+pub fn spawn_remediation_worker_actor(
+    cfg: AgentConfig,
+    state_rx: watch::Receiver<PersistedAgentState>,
+    nonce_store: NonceStore,
+    mut remediation_rx: mpsc::Receiver<RemediationCommand>,
+    active_jobs: Arc<AtomicU32>,
+    outbound_tx: mpsc::Sender<AgentMessage>,
+    mut shutdown_rx: watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
+    let fixer_paths = FixerPaths::system();
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = shutdown_rx.changed() => {
+                    if *shutdown_rx.borrow() {
+                        break;
+                    }
+                }
+                maybe_cmd = remediation_rx.recv() => {
+                    let Some(cmd) = maybe_cmd else {
+                        break;
+                    };
+                    active_jobs.fetch_add(1, Ordering::Relaxed);
+                    let state = state_rx.borrow().clone();
+                    handle_remediation_command(
+                        &cfg,
+                        &fixer_paths,
+                        &state,
+                        &nonce_store,
+                        cmd,
+                        &outbound_tx,
+                    )
+                    .await;
+                    active_jobs.fetch_sub(1, Ordering::Relaxed);
+                }
+            }
+        }
+    })
 }
 
 #[cfg(test)]
