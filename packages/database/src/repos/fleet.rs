@@ -5,7 +5,7 @@ use sqlx::types::{Json, JsonValue};
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use crate::error::Result;
+use crate::error::{DatabaseError, Result};
 use crate::tenant::{with_tenant_tx, ActorType, TenantContext};
 
 #[derive(Debug, Clone)]
@@ -40,6 +40,7 @@ pub struct NewEnrolledAgent<'a> {
 pub struct RenewedAgentCert<'a> {
     pub org_id: Uuid,
     pub agent_id: Uuid,
+    pub presenting_serial_hex: &'a str,
     pub cert_serial_hex: &'a str,
     pub cert_fingerprint_sha256: &'a [u8],
     pub issuer_kind: &'a str,
@@ -202,7 +203,8 @@ pub async fn register_enrolled_agent(
     .await
 }
 
-/// Records a renewed leaf certificate for an already-enrolled agent inside `with_tenant_tx`.
+/// Records a renewed leaf certificate for an already-enrolled agent inside `with_tenant_tx`,
+/// rejecting superseded presenting certificates and shortening the presenting certificate's expiry.
 pub async fn record_renewed_certificate(
     pool: &PgPool,
     ctx: &TenantContext,
@@ -210,6 +212,7 @@ pub async fn record_renewed_certificate(
 ) -> Result<()> {
     let org_id = cert.org_id;
     let agent_id = cert.agent_id;
+    let presenting_serial_hex = cert.presenting_serial_hex.to_string();
     let serial_hex = cert.cert_serial_hex.to_string();
     let fingerprint = cert.cert_fingerprint_sha256.to_vec();
     let issuer_kind = cert.issuer_kind.to_string();
@@ -218,6 +221,43 @@ pub async fn record_renewed_certificate(
 
     with_tenant_tx(pool, ctx, move |tx| {
         Box::pin(async move {
+            let current = sqlx::query!(
+                r#"
+                SELECT
+                    c.created_at,
+                    EXISTS (
+                        SELECT 1
+                        FROM agent_certificates AS newer
+                        WHERE newer.org_id = $1
+                          AND newer.agent_id = $2
+                          AND newer.serial_hex <> $3
+                          AND newer.revoked_at IS NULL
+                          AND newer.created_at > c.created_at
+                    ) AS "has_newer!"
+                FROM agent_certificates AS c
+                WHERE c.org_id = $1
+                  AND c.agent_id = $2
+                  AND c.serial_hex = $3
+                  AND c.revoked_at IS NULL
+                LIMIT 1
+                FOR UPDATE OF c
+                "#,
+                org_id,
+                agent_id,
+                presenting_serial_hex,
+            )
+            .fetch_optional(&mut **tx)
+            .await?;
+
+            match current {
+                Some(row) if !row.has_newer => {}
+                _ => {
+                    return Err(DatabaseError::Forbidden(
+                        "superseded certificate cannot renew".to_string(),
+                    ));
+                }
+            }
+
             sqlx::query!(
                 r#"
                 INSERT INTO agent_certificates (
@@ -233,6 +273,21 @@ pub async fn record_renewed_certificate(
                 issuer_kind,
                 not_before,
                 not_after,
+            )
+            .execute(&mut **tx)
+            .await?;
+
+            sqlx::query!(
+                r#"
+                UPDATE agent_certificates
+                SET not_after = LEAST(not_after, now() + interval '60 seconds')
+                WHERE org_id = $1
+                  AND agent_id = $2
+                  AND serial_hex = $3
+                "#,
+                org_id,
+                agent_id,
+                presenting_serial_hex,
             )
             .execute(&mut **tx)
             .await?;

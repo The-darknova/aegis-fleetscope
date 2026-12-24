@@ -45,6 +45,9 @@ impl From<BackendError> for Status {
             BackendError::BadRequest(msg) | BackendError::Pki(msg) => Status::invalid_argument(msg),
             BackendError::NotFound(msg) => Status::not_found(msg),
             BackendError::Conflict(msg) => Status::already_exists(msg),
+            BackendError::Database(aegis_database::DatabaseError::Forbidden(msg)) => {
+                Status::permission_denied(msg)
+            }
             BackendError::Config(_)
             | BackendError::Database(_)
             | BackendError::Crypto(_)

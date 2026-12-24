@@ -6,7 +6,11 @@ use uuid::Uuid;
 
 use crate::nats::ScanChunkEnvelope;
 
+pub const MAX_CHUNK_BYTES: usize = 65_536;
 pub const DEFAULT_MAX_SCAN_PAYLOAD_BYTES: usize = 64 * 1024 * 1024;
+pub const DEFAULT_MAX_CHUNKS_PER_JOB: usize = 2048;
+pub const DEFAULT_MAX_IN_FLIGHT_JOBS: usize = 256;
+pub const DEFAULT_MAX_TOTAL_IN_FLIGHT_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssembledScan {
@@ -45,19 +49,46 @@ struct InFlightScan {
 
 pub struct ChunkAssembler {
     max_payload_bytes: usize,
+    max_chunks_per_job: usize,
+    max_in_flight_jobs: usize,
+    max_total_bytes: usize,
+    total_in_flight_bytes: usize,
     in_flight: HashMap<(Uuid, Uuid), InFlightScan>,
 }
 
 impl Default for ChunkAssembler {
     fn default() -> Self {
-        Self::new(DEFAULT_MAX_SCAN_PAYLOAD_BYTES)
+        Self::with_limits(
+            DEFAULT_MAX_SCAN_PAYLOAD_BYTES,
+            DEFAULT_MAX_CHUNKS_PER_JOB,
+            DEFAULT_MAX_IN_FLIGHT_JOBS,
+            DEFAULT_MAX_TOTAL_IN_FLIGHT_BYTES,
+        )
     }
 }
 
 impl ChunkAssembler {
     pub fn new(max_payload_bytes: usize) -> Self {
+        Self::with_limits(
+            max_payload_bytes,
+            DEFAULT_MAX_CHUNKS_PER_JOB,
+            DEFAULT_MAX_IN_FLIGHT_JOBS,
+            DEFAULT_MAX_TOTAL_IN_FLIGHT_BYTES,
+        )
+    }
+
+    pub fn with_limits(
+        max_payload_bytes: usize,
+        max_chunks_per_job: usize,
+        max_in_flight_jobs: usize,
+        max_total_bytes: usize,
+    ) -> Self {
         Self {
             max_payload_bytes,
+            max_chunks_per_job,
+            max_in_flight_jobs,
+            max_total_bytes,
+            total_in_flight_bytes: 0,
             in_flight: HashMap::new(),
         }
     }
@@ -66,11 +97,30 @@ impl ChunkAssembler {
         self.in_flight.len()
     }
 
+    pub fn total_in_flight_bytes(&self) -> usize {
+        self.total_in_flight_bytes
+    }
+
+    fn remove_in_flight(&mut self, key: &(Uuid, Uuid)) -> Option<InFlightScan> {
+        if let Some(removed) = self.in_flight.remove(key) {
+            self.total_in_flight_bytes = self
+                .total_in_flight_bytes
+                .saturating_sub(removed.total_bytes);
+            Some(removed)
+        } else {
+            None
+        }
+    }
+
     pub fn evict_expired(&mut self, max_age: Duration) -> usize {
         let cutoff = Utc::now() - max_age;
         let before = self.in_flight.len();
         self.in_flight
             .retain(|_, state| state.last_updated >= cutoff);
+        self.total_in_flight_bytes = self
+            .in_flight
+            .values()
+            .fold(0usize, |acc, s| acc.saturating_add(s.total_bytes));
         before - self.in_flight.len()
     }
 
@@ -78,7 +128,7 @@ impl ChunkAssembler {
         let key = (chunk.org_id, chunk.scan_job_id);
 
         if !chunk.error.is_empty() {
-            self.in_flight.remove(&key);
+            self.remove_in_flight(&key);
             return AssemblerOutcome::Failed {
                 org_id: chunk.org_id,
                 agent_id: chunk.agent_id,
@@ -91,7 +141,7 @@ impl ChunkAssembler {
         let decoded = match chunk.decode_bytes() {
             Ok(bytes) => bytes,
             Err(err) => {
-                self.in_flight.remove(&key);
+                self.remove_in_flight(&key);
                 return AssemblerOutcome::Failed {
                     org_id: chunk.org_id,
                     agent_id: chunk.agent_id,
@@ -101,6 +151,30 @@ impl ChunkAssembler {
                 };
             }
         };
+
+        if decoded.len() > MAX_CHUNK_BYTES {
+            self.remove_in_flight(&key);
+            return AssemblerOutcome::Failed {
+                org_id: chunk.org_id,
+                agent_id: chunk.agent_id,
+                scan_job_id: chunk.scan_job_id,
+                engine: chunk.engine.clone(),
+                reason: format!("scan chunk exceeds {MAX_CHUNK_BYTES} byte limit"),
+            };
+        }
+
+        if !self.in_flight.contains_key(&key) && self.in_flight.len() >= self.max_in_flight_jobs {
+            return AssemblerOutcome::Failed {
+                org_id: chunk.org_id,
+                agent_id: chunk.agent_id,
+                scan_job_id: chunk.scan_job_id,
+                engine: chunk.engine.clone(),
+                reason: format!(
+                    "in-flight scan job buffer limit ({}) reached",
+                    self.max_in_flight_jobs
+                ),
+            };
+        }
 
         let state = self.in_flight.entry(key).or_insert_with(|| InFlightScan {
             org_id: chunk.org_id,
@@ -117,7 +191,7 @@ impl ChunkAssembler {
         state.last_updated = Utc::now();
 
         if state.agent_id != chunk.agent_id || state.engine != chunk.engine {
-            self.in_flight.remove(&key);
+            self.remove_in_flight(&key);
             return AssemblerOutcome::Failed {
                 org_id: chunk.org_id,
                 agent_id: chunk.agent_id,
@@ -127,15 +201,33 @@ impl ChunkAssembler {
             };
         }
 
-        if let Some(prev) = state.chunks.insert(chunk.seq, decoded) {
-            state.total_bytes = state.total_bytes.saturating_sub(prev.len());
-        }
-        if let Some(inserted) = state.chunks.get(&chunk.seq) {
-            state.total_bytes = state.total_bytes.saturating_add(inserted.len());
+        if !state.chunks.contains_key(&chunk.seq) && state.chunks.len() >= self.max_chunks_per_job {
+            self.remove_in_flight(&key);
+            return AssemblerOutcome::Failed {
+                org_id: chunk.org_id,
+                agent_id: chunk.agent_id,
+                scan_job_id: chunk.scan_job_id,
+                engine: chunk.engine.clone(),
+                reason: format!(
+                    "scan job exceeded max chunks limit ({})",
+                    self.max_chunks_per_job
+                ),
+            };
         }
 
-        if state.total_bytes > self.max_payload_bytes {
-            self.in_flight.remove(&key);
+        let new_len = decoded.len();
+        let prev_len = state.chunks.get(&chunk.seq).map_or(0, Vec::len);
+        let next_job_bytes = state
+            .total_bytes
+            .saturating_sub(prev_len)
+            .saturating_add(new_len);
+        let next_global_bytes = self
+            .total_in_flight_bytes
+            .saturating_sub(prev_len)
+            .saturating_add(new_len);
+
+        if next_job_bytes > self.max_payload_bytes {
+            self.remove_in_flight(&key);
             return AssemblerOutcome::Failed {
                 org_id: chunk.org_id,
                 agent_id: chunk.agent_id,
@@ -148,6 +240,24 @@ impl ChunkAssembler {
             };
         }
 
+        if next_global_bytes > self.max_total_bytes {
+            self.remove_in_flight(&key);
+            return AssemblerOutcome::Failed {
+                org_id: chunk.org_id,
+                agent_id: chunk.agent_id,
+                scan_job_id: chunk.scan_job_id,
+                engine: chunk.engine.clone(),
+                reason: format!(
+                    "global scan assembler buffer limit ({} bytes) exceeded",
+                    self.max_total_bytes
+                ),
+            };
+        }
+
+        state.chunks.insert(chunk.seq, decoded);
+        state.total_bytes = next_job_bytes;
+        self.total_in_flight_bytes = next_global_bytes;
+
         if chunk.is_final {
             state.final_seq = Some(chunk.seq);
             state.expected_sha256 = Some(chunk.sha256_total.to_ascii_lowercase());
@@ -157,14 +267,41 @@ impl ChunkAssembler {
             return AssemblerOutcome::Pending;
         };
 
-        let expected_len = usize::try_from(final_seq).unwrap_or(usize::MAX) + 1;
+        let Some(expected_len) = usize::try_from(final_seq)
+            .ok()
+            .and_then(|n| n.checked_add(1))
+        else {
+            self.remove_in_flight(&key);
+            return AssemblerOutcome::Failed {
+                org_id: chunk.org_id,
+                agent_id: chunk.agent_id,
+                scan_job_id: chunk.scan_job_id,
+                engine: chunk.engine.clone(),
+                reason: "final chunk sequence overflows platform usize".to_string(),
+            };
+        };
+
+        if expected_len > self.max_chunks_per_job {
+            self.remove_in_flight(&key);
+            return AssemblerOutcome::Failed {
+                org_id: chunk.org_id,
+                agent_id: chunk.agent_id,
+                scan_job_id: chunk.scan_job_id,
+                engine: chunk.engine.clone(),
+                reason: format!(
+                    "final chunk sequence exceeds max chunks per job ({})",
+                    self.max_chunks_per_job
+                ),
+            };
+        }
+
         if state.chunks.len() < expected_len {
             return AssemblerOutcome::Pending;
         }
 
         // Verify contiguous 0..=final_seq without any extra sequence numbers beyond final_seq.
         if state.chunks.keys().any(|&seq| seq > final_seq) {
-            self.in_flight.remove(&key);
+            self.remove_in_flight(&key);
             return AssemblerOutcome::Failed {
                 org_id: chunk.org_id,
                 agent_id: chunk.agent_id,
@@ -180,7 +317,7 @@ impl ChunkAssembler {
             }
         }
 
-        let state = self.in_flight.remove(&key).expect("state present");
+        let state = self.remove_in_flight(&key).expect("state present");
         let mut payload = Vec::with_capacity(state.total_bytes);
         for (_, bytes) in state.chunks {
             payload.extend_from_slice(&bytes);
@@ -292,6 +429,7 @@ mod tests {
             other => panic!("expected Completed, got {other:?}"),
         }
         assert_eq!(assembler.in_flight_count(), 0);
+        assert_eq!(assembler.total_in_flight_bytes(), 0);
     }
 
     #[test]
@@ -318,5 +456,90 @@ mod tests {
             other => panic!("expected Failed, got {other:?}"),
         }
         assert_eq!(assembler.in_flight_count(), 0);
+        assert_eq!(assembler.total_in_flight_bytes(), 0);
+    }
+
+    #[test]
+    fn rejects_chunk_exceeding_64kb_limit() {
+        let mut assembler = ChunkAssembler::default();
+        let org_id = Uuid::new_v4();
+        let agent_id = Uuid::new_v4();
+        let job_id = Uuid::new_v4();
+
+        let oversized = vec![b'A'; MAX_CHUNK_BYTES + 1];
+        let outcome = assembler.push_chunk(&mk_chunk(
+            org_id, agent_id, job_id, 0, &oversized, false, "",
+        ));
+        match outcome {
+            AssemblerOutcome::Failed { reason, .. } => {
+                assert!(reason.contains("65536"));
+            }
+            other => panic!("expected Failed, got {other:?}"),
+        }
+        assert_eq!(assembler.in_flight_count(), 0);
+    }
+
+    #[test]
+    fn rejects_zero_byte_seq_flood_exceeding_max_chunks_per_job() {
+        let mut assembler = ChunkAssembler::with_limits(1024 * 1024, 3, 16, 1024 * 1024);
+        let org_id = Uuid::new_v4();
+        let agent_id = Uuid::new_v4();
+        let job_id = Uuid::new_v4();
+
+        for seq in 0..3 {
+            assert_eq!(
+                assembler.push_chunk(&mk_chunk(org_id, agent_id, job_id, seq, b"", false, "")),
+                AssemblerOutcome::Pending
+            );
+        }
+
+        let outcome = assembler.push_chunk(&mk_chunk(org_id, agent_id, job_id, 3, b"", false, ""));
+        match outcome {
+            AssemblerOutcome::Failed { reason, .. } => {
+                assert!(reason.contains("max chunks limit"));
+            }
+            other => panic!("expected Failed, got {other:?}"),
+        }
+        assert_eq!(assembler.in_flight_count(), 0);
+    }
+
+    #[test]
+    fn enforces_max_in_flight_jobs_and_total_bytes_cap() {
+        let mut assembler = ChunkAssembler::with_limits(1024, 16, 2, 16);
+        let org_id = Uuid::new_v4();
+        let agent_id = Uuid::new_v4();
+
+        let job1 = Uuid::new_v4();
+        let job2 = Uuid::new_v4();
+        let job3 = Uuid::new_v4();
+
+        assert_eq!(
+            assembler.push_chunk(&mk_chunk(org_id, agent_id, job1, 0, b"12345678", false, "")),
+            AssemblerOutcome::Pending
+        );
+        assert_eq!(
+            assembler.push_chunk(&mk_chunk(org_id, agent_id, job2, 0, b"12345678", false, "")),
+            AssemblerOutcome::Pending
+        );
+        assert_eq!(assembler.in_flight_count(), 2);
+        assert_eq!(assembler.total_in_flight_bytes(), 16);
+
+        // 3rd concurrent job rejected due to max_in_flight_jobs = 2
+        let cap_outcome =
+            assembler.push_chunk(&mk_chunk(org_id, agent_id, job3, 0, b"x", false, ""));
+        assert!(matches!(
+            cap_outcome,
+            AssemblerOutcome::Failed { ref reason, .. } if reason.contains("in-flight scan job buffer limit")
+        ));
+
+        // Exceeding global max_total_bytes (16) on an existing job clears that job cleanly
+        let global_outcome =
+            assembler.push_chunk(&mk_chunk(org_id, agent_id, job2, 1, b"overflow", false, ""));
+        assert!(matches!(
+            global_outcome,
+            AssemblerOutcome::Failed { ref reason, .. } if reason.contains("global scan assembler buffer limit")
+        ));
+        assert_eq!(assembler.in_flight_count(), 1);
+        assert_eq!(assembler.total_in_flight_bytes(), 8);
     }
 }

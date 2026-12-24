@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT\n                    c.created_at,\n                    EXISTS (\n                        SELECT 1\n                        FROM agent_certificates AS newer\n                        WHERE newer.org_id = $1\n                          AND newer.agent_id = $2\n                          AND newer.serial_hex <> $3\n                          AND newer.revoked_at IS NULL\n                          AND newer.created_at > c.created_at\n                    ) AS \"has_newer!\"\n                FROM agent_certificates AS c\n                WHERE c.org_id = $1\n                  AND c.agent_id = $2\n                  AND c.serial_hex = $3\n                  AND c.revoked_at IS NULL\n                LIMIT 1\n                FOR UPDATE OF c\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 1,
+        "name": "has_newer!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "b0d96c7cb33dfcb90b13655a1c77cdd2658bd65a1b93edaefb616c62af418079"
+}

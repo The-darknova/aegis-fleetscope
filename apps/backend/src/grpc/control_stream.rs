@@ -120,6 +120,23 @@ pub async fn handle_control_stream(
                             }
                         }
                         agent_message::Payload::ScanChunk(chunk) => {
+                            if chunk.data.len() > crate::worker::chunk_assembler::MAX_CHUNK_BYTES {
+                                tracing::warn!(
+                                    org_id = %peer.org_id,
+                                    agent_id = %peer.agent_id,
+                                    bytes = chunk.data.len(),
+                                    "rejecting scan chunk exceeding 64 KiB limit"
+                                );
+                                streams
+                                    .disconnect_agent_with_status(
+                                        peer.org_id,
+                                        peer.agent_id,
+                                        Status::invalid_argument("scan chunk exceeds 64 KiB limit"),
+                                    )
+                                    .await;
+                                break;
+                            }
+
                             let Ok(scan_job_id) = Uuid::parse_str(&chunk.scan_job_id) else {
                                 tracing::warn!(
                                     org_id = %peer.org_id,

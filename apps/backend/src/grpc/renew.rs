@@ -34,6 +34,7 @@ pub async fn handle_renew(
     let cert_record = RenewedAgentCert {
         org_id: peer.org_id,
         agent_id: peer.agent_id,
+        presenting_serial_hex: &peer.serial_hex,
         cert_serial_hex: &issued.serial_hex,
         cert_fingerprint_sha256: &issued.fingerprint_sha256,
         issuer_kind: svc.issuer.issuer_kind(),
@@ -43,14 +44,17 @@ pub async fn handle_renew(
 
     record_renewed_certificate(&svc.pool, &ctx, &cert_record)
         .await
-        .map_err(|e| {
-            tracing::error!(
-                org_id = %peer.org_id,
-                agent_id = %peer.agent_id,
-                error = %e,
-                "failed to persist renewed agent certificate"
-            );
-            Status::internal("failed to record renewed certificate")
+        .map_err(|e| match e {
+            aegis_database::DatabaseError::Forbidden(msg) => Status::permission_denied(msg),
+            other => {
+                tracing::error!(
+                    org_id = %peer.org_id,
+                    agent_id = %peer.agent_id,
+                    error = %other,
+                    "failed to persist renewed agent certificate"
+                );
+                Status::internal("failed to record renewed certificate")
+            }
         })?;
 
     Ok(Response::new(RenewCertificateResponse {

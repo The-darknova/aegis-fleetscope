@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                UPDATE agent_certificates\n                SET not_after = LEAST(not_after, now() + interval '60 seconds')\n                WHERE org_id = $1\n                  AND agent_id = $2\n                  AND serial_hex = $3\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5671aa9e5d3b42e47d37cb24941b4fca96f310dd00512a1ef61bf3ae0a23a17c"
+}

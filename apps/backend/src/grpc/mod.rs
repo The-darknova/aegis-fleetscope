@@ -99,15 +99,22 @@ impl ActiveControlStreams {
     }
 
     pub async fn disconnect_agent(&self, org_id: Uuid, agent_id: Uuid, reason: &str) -> bool {
+        self.disconnect_agent_with_status(org_id, agent_id, Status::permission_denied(reason))
+            .await
+    }
+
+    pub async fn disconnect_agent_with_status(
+        &self,
+        org_id: Uuid,
+        agent_id: Uuid,
+        status: Status,
+    ) -> bool {
         let removed = {
             let mut guard = self.inner.write().await;
             guard.remove(&(org_id, agent_id))
         };
         if let Some(entry) = removed {
-            let _ = entry
-                .tx
-                .send(Err(Status::permission_denied(reason.to_string())))
-                .await;
+            let _ = entry.tx.send(Err(status)).await;
             true
         } else {
             false
