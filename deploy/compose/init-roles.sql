@@ -5,7 +5,9 @@
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aegis_migrator') THEN
-        CREATE ROLE aegis_migrator WITH LOGIN PASSWORD 'aegis_migrator_dev' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+        CREATE ROLE aegis_migrator WITH LOGIN PASSWORD 'aegis_migrator_dev' NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS;
+    ELSE
+        ALTER ROLE aegis_migrator WITH BYPASSRLS;
     END IF;
 
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aegis_app') THEN

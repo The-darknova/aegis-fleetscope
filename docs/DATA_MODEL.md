@@ -3,7 +3,7 @@
 **Database**: PostgreSQL 16 + TimescaleDB  
 **Migrations Path**: `packages/database/migrations/`  
 **Roles**:
-- `aegis_migrator`: owns schema, runs migrations and TimescaleDB policies.
+- `aegis_migrator`: owns schema, runs migrations and TimescaleDB policies, and holds `BYPASSRLS` solely so tightly scoped pre-tenant `SECURITY DEFINER` lookup functions can query `FORCE ROW LEVEL SECURITY` tables with `SET row_security = off`.
 - `aegis_app`: application runtime role (`NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOBYPASSRLS`).
 
 ---
@@ -73,7 +73,7 @@ erDiagram
 | Column | Type | Constraints | Notes |
 | :--- | :--- | :--- | :--- |
 | `id` | `UUID` | PK, default `gen_random_uuid()` | |
-| `email` | `TEXT` | UNIQUE, NOT NULL | Lowercased canonical email |
+| `email` | `TEXT` | UNIQUE, NOT NULL, CHECK (`email = lower(email)`) | Lowercased canonical email |
 | `display_name` | `TEXT` | NOT NULL | |
 | `password_hash` | `TEXT` | NULL | Argon2id PHC string; NULL for OIDC-only users |
 | `auth_provider` | `TEXT` | NOT NULL | `'local'` or `'oidc'` |
@@ -345,10 +345,10 @@ Indexes: `(org_id, occurred_at DESC)`, `(org_id, action, occurred_at DESC)`.
 
 ## 4. Pre-Tenant `SECURITY DEFINER` Lookup Functions (ADR 0006)
 
-Certain authentication and enrollment workflows execute before an organization `org_id` / `TenantContext` is known (or operate across global identity tables). These lookups use tightly scoped `SECURITY DEFINER` functions owned by `aegis_migrator` with `SET search_path = pg_catalog, public`, `REVOKE ALL FROM PUBLIC`, and `GRANT EXECUTE TO aegis_app`:
+Certain authentication and enrollment workflows execute before an organization `org_id` / `TenantContext` is known (or operate across global identity tables). These lookups use tightly scoped `SECURITY DEFINER` functions owned by `aegis_migrator` (`BYPASSRLS`) with `SET search_path = pg_catalog, public`, `REVOKE ALL FROM PUBLIC`, and `GRANT EXECUTE TO aegis_app`:
 
-- `aegis_consume_enrollment_token(p_token_hash BYTEA)`: atomically validates and increments `used_count` on `enrollment_tokens` during `AgentService.Enroll`, returning `(token_id, org_id, host_group_id)`.
-- `aegis_lookup_user_memberships(p_user_id UUID)`: resolves `(org_id, org_slug, org_name, role, allowed_host_group_ids)` across `org_memberships` during login/OIDC callback before `TenantContext` is selected.
+- `aegis_consume_enrollment_token(p_token_hash BYTEA)` (`SET row_security = off`): atomically validates and increments `used_count` on `enrollment_tokens` during `AgentService.Enroll`, returning `(token_id, org_id, host_group_id)`.
+- `aegis_lookup_user_memberships(p_user_id UUID)` (`SET row_security = off`): resolves `(org_id, org_slug, org_name, role, allowed_host_group_ids)` across `org_memberships` during login/OIDC callback before `TenantContext` is selected.
 - `aegis_lookup_user_for_login(p_email TEXT)`: returns canonical user credentials and active status for local/OIDC authentication.
 - `aegis_lookup_refresh_token(p_token_hash BYTEA)`: resolves refresh token metadata by SHA-256 hash prior to token rotation.
 - `aegis_lookup_org_oidc_config(p_org_slug TEXT)`: resolves organization `id` and `oidc_config` by slug to initiate OIDC PKCE flows.

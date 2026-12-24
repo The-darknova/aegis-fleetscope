@@ -7,7 +7,7 @@
 | Browser -> Nginx -> Axum | Credential theft, MITM, injection, CSRF | TLS 1.3 only, HSTS, strict CSP/headers, rate limits, Argon2id/OIDC PKCE, `validator` DTOs |
 | Agent -> Tonic gRPC | Spoofed agent, MITM, stolen enroll token | TLS 1.3 mTLS (`rustls`), CSR-only enrollment, SHA-256 hashed short-lived join tokens, SPIFFE SAN identity binding |
 | Control Plane -> Host Execution | Remote Code Execution (RCE) if backend compromised | Zero arbitrary shell execution, Ed25519 signed canonical payloads, replay nonce, expiry, allowlisted fixers, human approval |
-| Tenant A -> Tenant B | Cross-tenant data leak / IDOR | Mandatory `org_id` + `FORCE ROW LEVEL SECURITY` in Postgres, `TenantContext` transaction-local `set_config`, `aegis_migrator`-owned `SECURITY DEFINER` pre-tenant lookups (`SET search_path = pg_catalog, public`), org-scoped NATS subjects |
+| Tenant A -> Tenant B | Cross-tenant data leak / IDOR | Mandatory `org_id` + `FORCE ROW LEVEL SECURITY` in Postgres, `TenantContext` transaction-local `set_config`, `aegis_migrator` (`BYPASSRLS`) `SECURITY DEFINER` pre-tenant lookups (`SET search_path = pg_catalog, public`, `SET row_security = off` where needed; `aegis_app` stays `NOBYPASSRLS`), org-scoped NATS subjects |
 | Supply Chain / Dependencies | Vulnerable crates/packages | `cargo audit`, Trivy repo/image scans, pinned lockfiles (`Cargo.lock`, `pnpm-lock.yaml`), reproducible builds |
 
 ---

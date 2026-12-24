@@ -14,13 +14,15 @@ Granting `BYPASSRLS` to `aegis_app` or weakening RLS policies on `enrollment_tok
 
 ## Decision
 
-Keep `aegis_app` strictly `NOBYPASSRLS` and expose five narrowly scoped `SECURITY DEFINER` SQL functions owned by `aegis_migrator`:
+Keep `aegis_app` strictly `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`, grant `BYPASSRLS` to `aegis_migrator` (the schema and function owner, never used by runtime request handlers), and expose five narrowly scoped `SECURITY DEFINER` SQL functions owned by `aegis_migrator`:
 
-- `aegis_consume_enrollment_token(p_token_hash BYTEA)`
-- `aegis_lookup_user_memberships(p_user_id UUID)`
+- `aegis_consume_enrollment_token(p_token_hash BYTEA)` (with `SET row_security = off`)
+- `aegis_lookup_user_memberships(p_user_id UUID)` (with `SET row_security = off`)
 - `aegis_lookup_user_for_login(p_email TEXT)`
 - `aegis_lookup_refresh_token(p_token_hash BYTEA)`
 - `aegis_lookup_org_oidc_config(p_org_slug TEXT)`
+
+In PostgreSQL, `FORCE ROW LEVEL SECURITY` applies even to the table owner unless the owner holds `BYPASSRLS`. Setting `row_security = off` on the two `SECURITY DEFINER` functions that read/update `FORCE RLS` tables (`enrollment_tokens`, `org_memberships`) allows pre-tenant execution under `aegis_migrator` authority while `aegis_app` remains strictly constrained by `NOBYPASSRLS`.
 
 Every function enforces:
 1. `SET search_path = pg_catalog, public` to prevent search-path hijacking.
