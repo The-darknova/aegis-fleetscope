@@ -1,6 +1,10 @@
+pub mod publisher;
 pub mod streams;
 pub mod subjects;
 
+pub use publisher::{
+    AgentEventPayload, NatsPublisher, RemediationResultEnvelope, ScanChunkEnvelope,
+};
 pub use streams::provision_streams;
 pub use subjects::{
     agent_commands, org_events_topic, org_events_wildcard, remediations_results, scans_incoming,

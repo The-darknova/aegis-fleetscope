@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use crate::crypto::remediation_signer::RemediationSigner;
 use crate::error::BackendError;
+use crate::nats::NatsPublisher;
 use crate::pki::CertificateIssuer;
 
 /// Authenticated agent identity derived exclusively from a verified mTLS client certificate.
@@ -125,6 +126,7 @@ pub struct AgentGrpcService {
     pub remediation_signer: Arc<RemediationSigner>,
     pub agent_cert_ttl_days: u32,
     pub streams: ActiveControlStreams,
+    pub nats_publisher: NatsPublisher,
 }
 
 impl AgentGrpcService {
@@ -134,6 +136,7 @@ impl AgentGrpcService {
         remediation_signer: Arc<RemediationSigner>,
         agent_cert_ttl_days: u32,
         streams: ActiveControlStreams,
+        nats_publisher: NatsPublisher,
     ) -> Self {
         Self {
             pool,
@@ -141,6 +144,7 @@ impl AgentGrpcService {
             remediation_signer,
             agent_cert_ttl_days,
             streams,
+            nats_publisher,
         }
     }
 }
