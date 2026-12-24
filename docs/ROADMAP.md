@@ -55,13 +55,13 @@
 
 ---
 
-## Phase 4: OpenSCAP & Trivy Engines + Drift Scoring
+## Phase 4: OpenSCAP & Trivy Engines + Drift Scoring (COMPLETE)
 **Goal**: Real security scans streaming 64 KB chunks end-to-end into TimescaleDB with compliance scoring and drift detection.
-- [ ] Implement `OpenScapRunner` (`tokio::process::Command`, discrete `.arg(...)`, zero shell) + XCCDF/ARF XML parser
-- [ ] Implement `TrivyRunner` (`tokio::process::Command`, discrete `.arg(...)`, zero shell) + Trivy JSON parser (vulnerabilities, secrets, misconfigs)
-- [ ] Stream outputs in 64 KB chunks with SHA-256 trailer
-- [ ] Extend backend worker to persist `scan_results`, `compliance_findings`, and `vulnerability_findings` via bulk parameterized SQLx inside `with_tenant_tx`
-- [ ] Compute `previous_score`, `score_delta`, `drift_state` (`new`, `regressed`, `resolved`, `unchanged`), and emit `AEGIS_EVENTS` notifications
+- [x] Implement `OpenScapRunner` (`tokio::process::Command`, discrete `.arg(...)`, zero shell) + XCCDF/ARF XML parser
+- [x] Implement `TrivyRunner` (`tokio::process::Command`, discrete `.arg(...)`, zero shell) + Trivy JSON parser (vulnerabilities, secrets, misconfigs)
+- [x] Stream outputs in 64 KB chunks with SHA-256 trailer
+- [x] Extend backend worker to persist `scan_results`, `compliance_findings`, and `vulnerability_findings` via bulk parameterized SQLx inside `with_tenant_tx`
+- [x] Compute `previous_score`, `score_delta`, `drift_state` (`new`, `regressed`, `resolved`, `unchanged`), and emit `AEGIS_EVENTS` notifications
 
 **Exit Gate**: Unit tests pass with real fixture XML/JSON reports; integration test proves chunked scan -> NATS -> TimescaleDB persistence + drift delta across two consecutive scans.
 
