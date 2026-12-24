@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+  SQLX_OFFLINE: "true"
+
+jobs:
+  rust-and-contracts:
+    name: Rust Lint, Test, and Contract Drift
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends protobuf-compiler pkg-config libssl-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install workspace JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy across all workspace targets
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Rust test suite (SQLx offline)
+        run: cargo test --workspace
+
+      - name: Verify OpenAPI and TypeScript contract codegen has zero drift
+        run: |
+          make codegen
+          git diff --exit-code packages/openapi packages/api-client
+
+      - name: Typecheck and lint TypeScript workspace
+        run: |
+          pnpm --dir packages/api-client lint
+          pnpm --dir packages/api-client typecheck
+          pnpm --dir apps/dashboard lint
+          pnpm --dir apps/dashboard typecheck
+          pnpm --dir apps/dashboard test
+
+  security-audit:
+    name: Cargo Security Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run rustsec audit check
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
