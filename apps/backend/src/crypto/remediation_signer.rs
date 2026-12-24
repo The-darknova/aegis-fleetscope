@@ -255,4 +255,56 @@ mod tests {
         assert_eq!(protos[0].key_id, "rem-v1");
         assert_eq!(protos[1].key_id, "rem-v2");
     }
+
+    #[test]
+    fn canonical_payload_encoding_is_exact_and_deterministic() {
+        let org_id = Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap();
+        let agent_id = Uuid::parse_str("22222222-2222-2222-2222-222222222222").unwrap();
+        let req_id = Uuid::parse_str("33333333-3333-3333-3333-333333333333").unwrap();
+        let nonce = Uuid::parse_str("44444444-4444-4444-4444-444444444444").unwrap();
+        let expires_at = DateTime::parse_from_rfc3339("2026-12-24T08:15:30.123Z")
+            .unwrap()
+            .with_timezone(&Utc);
+
+        let p_dry = CanonicalRemediationPayload::from_typed(
+            org_id,
+            agent_id,
+            req_id,
+            "oscap_rule",
+            "xccdf_org.ssgproject.content_rule_accounts_tmout",
+            true,
+            nonce,
+            expires_at,
+        );
+        let p_apply = CanonicalRemediationPayload::from_typed(
+            org_id,
+            agent_id,
+            req_id,
+            "oscap_rule",
+            "xccdf_org.ssgproject.content_rule_accounts_tmout",
+            false,
+            nonce,
+            expires_at,
+        );
+
+        let mut expected = Vec::new();
+        expected.extend_from_slice(b"aegis.remediation.v1\0");
+        expected.extend_from_slice(b"11111111-1111-1111-1111-111111111111\0");
+        expected.extend_from_slice(b"22222222-2222-2222-2222-222222222222\0");
+        expected.extend_from_slice(b"33333333-3333-3333-3333-333333333333\0");
+        expected.extend_from_slice(b"oscap_rule\0");
+        expected.extend_from_slice(b"xccdf_org.ssgproject.content_rule_accounts_tmout\0");
+        expected.push(1);
+        expected.push(0);
+        expected.extend_from_slice(b"44444444-4444-4444-4444-444444444444\0");
+        expected.extend_from_slice(b"2026-12-24T08:15:30.123Z");
+
+        assert_eq!(p_dry.encode(), expected);
+        assert_eq!(p_dry.encode(), p_dry.encode());
+        assert_ne!(p_dry.encode(), p_apply.encode());
+        assert_eq!(
+            p_dry.sha256_digest(),
+            <[u8; 32]>::from(Sha256::digest(&expected))
+        );
+    }
 }

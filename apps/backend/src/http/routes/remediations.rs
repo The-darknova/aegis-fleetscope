@@ -8,12 +8,12 @@ use aegis_database::repos::remediations::{
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use uuid::Uuid;
 
 use crate::auth::extractors::RequireRole;
 use crate::auth::rbac::{Admin, Auditor, Operator};
-use crate::crypto::remediation_signer::CanonicalRemediationPayload;
+use crate::crypto::remediation_signer::{CanonicalRemediationPayload, RemediationSigner};
 use crate::error::BackendError;
 use crate::http::dto::{
     ApproveRemediationRequest, CreateRemediationRequest, PaginatedRemediationsResponse,
@@ -22,6 +22,30 @@ use crate::http::dto::{
 };
 use crate::http::routes::auth::validate_dto;
 use crate::http::AppState;
+
+#[allow(clippy::too_many_arguments)]
+pub fn sign_remediation_approval(
+    signer: &RemediationSigner,
+    org_id: Uuid,
+    agent_id: Uuid,
+    request_id: Uuid,
+    kind: &str,
+    target_ref: &str,
+    dry_run: bool,
+    nonce: Uuid,
+    expires_at: DateTime<Utc>,
+) -> SignedApprovalMaterials {
+    let canonical = CanonicalRemediationPayload::from_typed(
+        org_id, agent_id, request_id, kind, target_ref, dry_run, nonce, expires_at,
+    );
+    let signed = signer.sign(&canonical);
+    SignedApprovalMaterials {
+        payload_digest: signed.payload_digest.to_vec(),
+        signature: signed.signature,
+        signing_key_id: signed.signing_key_id,
+        canonical_payload: signed.canonical_payload,
+    }
+}
 
 impl From<RemediationExecutionRow> for RemediationExecutionResponse {
     fn from(e: RemediationExecutionRow) -> Self {
@@ -195,16 +219,9 @@ pub async fn post_approve_remediation(
         id,
         ttl_minutes,
         move |org_id, agent_id, req_id, kind, target_ref, dry_run, nonce, expires_at| {
-            let canonical = CanonicalRemediationPayload::from_typed(
-                org_id, agent_id, req_id, kind, target_ref, dry_run, nonce, expires_at,
-            );
-            let signed = signer.sign(&canonical);
-            SignedApprovalMaterials {
-                payload_digest: signed.payload_digest.to_vec(),
-                signature: signed.signature,
-                signing_key_id: signed.signing_key_id,
-                canonical_payload: signed.canonical_payload,
-            }
+            sign_remediation_approval(
+                &signer, org_id, agent_id, req_id, kind, target_ref, dry_run, nonce, expires_at,
+            )
         },
     )
     .await?
@@ -240,4 +257,54 @@ pub async fn post_reject_remediation(
         .ok_or_else(|| BackendError::NotFound(format!("remediation request {id} not found")))?;
 
     Ok(Json(rejected.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use ed25519_dalek::pkcs8::spki::der::pem::LineEnding;
+    use ed25519_dalek::pkcs8::EncodePrivateKey;
+    use ed25519_dalek::SigningKey;
+    use rand::rngs::OsRng;
+    use sha2::{Digest, Sha256};
+
+    use super::*;
+
+    #[test]
+    fn sign_remediation_approval_produces_verifiable_signature_and_digest() {
+        let sk = SigningKey::generate(&mut OsRng);
+        let pem = sk.to_pkcs8_pem(LineEnding::LF).unwrap();
+        let signer = RemediationSigner::from_pkcs8_pem("kid-test-1", &pem).unwrap();
+
+        let org_id = Uuid::new_v4();
+        let agent_id = Uuid::new_v4();
+        let req_id = Uuid::new_v4();
+        let nonce = Uuid::new_v4();
+        let expires_at = Utc::now() + Duration::minutes(15);
+
+        let materials = sign_remediation_approval(
+            &signer,
+            org_id,
+            agent_id,
+            req_id,
+            "builtin_fixer",
+            "sysctl.net_ipv4_ip_forward_disable",
+            true,
+            nonce,
+            expires_at,
+        );
+
+        assert_eq!(materials.signing_key_id, "kid-test-1");
+        assert_eq!(materials.signature.len(), 64);
+        assert_eq!(
+            materials.payload_digest,
+            Sha256::digest(&materials.canonical_payload).to_vec()
+        );
+        signer
+            .verify(
+                &materials.signing_key_id,
+                &materials.canonical_payload,
+                &materials.signature,
+            )
+            .expect("signature verifies against canonical payload");
+    }
 }

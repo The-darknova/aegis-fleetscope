@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                UPDATE remediation_requests\n                SET status = 'rejected',\n                    approved_by = $3,\n                    approved_at = now(),\n                    rejection_reason = $4\n                WHERE org_id = $1 AND id = $2\n                RETURNING\n                    id, org_id, agent_id, kind, target_ref, dry_run,\n                    status, requested_by, approved_by, approved_at,\n                    rejection_reason, signing_key_id, nonce, expires_at, created_at\n                ",
+  "query": "\n                UPDATE remediation_requests\n                SET status = 'rejected',\n                    approved_by = $3,\n                    approved_at = now(),\n                    rejection_reason = $4\n                WHERE org_id = $1 AND id = $2\n                RETURNING\n                    id, org_id, agent_id, kind, target_ref, dry_run,\n                    status, requested_by, approved_by, approved_at,\n                    rejection_reason, payload_digest, signature,\n                    signing_key_id, nonce, expires_at, created_at\n                ",
   "describe": {
     "columns": [
       {
@@ -60,21 +60,31 @@
       },
       {
         "ordinal": 11,
+        "name": "payload_digest",
+        "type_info": "Bytea"
+      },
+      {
+        "ordinal": 12,
+        "name": "signature",
+        "type_info": "Bytea"
+      },
+      {
+        "ordinal": 13,
         "name": "signing_key_id",
         "type_info": "Text"
       },
       {
-        "ordinal": 12,
+        "ordinal": 14,
         "name": "nonce",
         "type_info": "Uuid"
       },
       {
-        "ordinal": 13,
+        "ordinal": 15,
         "name": "expires_at",
         "type_info": "Timestamptz"
       },
       {
-        "ordinal": 14,
+        "ordinal": 16,
         "name": "created_at",
         "type_info": "Timestamptz"
       }
@@ -99,11 +109,13 @@
       true,
       true,
       true,
+      false,
+      true,
       true,
       false,
       false,
       false
     ]
   },
-  "hash": "a723ac91858cf65f409b6063fc46472c69890c7ca4c3ba53207d73e7a602d779"
+  "hash": "56d5ca774aa1d77d36781b21048546bde08b755e210930a0182a2391e8913e7a"
 }

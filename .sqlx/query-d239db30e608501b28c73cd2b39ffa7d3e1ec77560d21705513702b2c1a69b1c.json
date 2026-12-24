@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                SELECT\n                    rr.id, rr.org_id, rr.agent_id, a.host_group_id,\n                    rr.kind, rr.target_ref, rr.dry_run, rr.status,\n                    rr.requested_by, rr.approved_by, rr.approved_at,\n                    rr.rejection_reason, rr.signing_key_id, rr.nonce,\n                    rr.expires_at, rr.created_at\n                FROM remediation_requests rr\n                JOIN agents a ON a.org_id = rr.org_id AND a.id = rr.agent_id\n                WHERE rr.org_id = $1\n                  AND ($2::text IS NULL OR rr.status = $2)\n                  AND ($3::uuid IS NULL OR rr.agent_id = $3)\n                  AND (NOT $4::bool OR a.host_group_id = ANY($5))\n                ORDER BY rr.created_at DESC\n                LIMIT $6 OFFSET $7\n                ",
+  "query": "\n                INSERT INTO remediation_requests (\n                    id, org_id, agent_id, kind, target_ref, dry_run,\n                    status, requested_by, payload_digest, nonce, expires_at\n                )\n                VALUES ($1, $2, $3, $4, $5, $6, 'pending_approval', $7, $8, $9, $10)\n                RETURNING\n                    id, org_id, agent_id, kind, target_ref, dry_run,\n                    status, requested_by, approved_by, approved_at,\n                    rejection_reason, payload_digest, signature,\n                    signing_key_id, nonce, expires_at, created_at\n                ",
   "describe": {
     "columns": [
       {
@@ -20,66 +20,71 @@
       },
       {
         "ordinal": 3,
-        "name": "host_group_id",
-        "type_info": "Uuid"
-      },
-      {
-        "ordinal": 4,
         "name": "kind",
         "type_info": "Text"
       },
       {
-        "ordinal": 5,
+        "ordinal": 4,
         "name": "target_ref",
         "type_info": "Text"
       },
       {
-        "ordinal": 6,
+        "ordinal": 5,
         "name": "dry_run",
         "type_info": "Bool"
       },
       {
-        "ordinal": 7,
+        "ordinal": 6,
         "name": "status",
         "type_info": "Text"
       },
       {
-        "ordinal": 8,
+        "ordinal": 7,
         "name": "requested_by",
         "type_info": "Uuid"
       },
       {
-        "ordinal": 9,
+        "ordinal": 8,
         "name": "approved_by",
         "type_info": "Uuid"
       },
       {
-        "ordinal": 10,
+        "ordinal": 9,
         "name": "approved_at",
         "type_info": "Timestamptz"
       },
       {
-        "ordinal": 11,
+        "ordinal": 10,
         "name": "rejection_reason",
         "type_info": "Text"
       },
       {
+        "ordinal": 11,
+        "name": "payload_digest",
+        "type_info": "Bytea"
+      },
+      {
         "ordinal": 12,
+        "name": "signature",
+        "type_info": "Bytea"
+      },
+      {
+        "ordinal": 13,
         "name": "signing_key_id",
         "type_info": "Text"
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "nonce",
         "type_info": "Uuid"
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "expires_at",
         "type_info": "Timestamptz"
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "created_at",
         "type_info": "Timestamptz"
       }
@@ -87,19 +92,21 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Text",
         "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
         "Bool",
-        "UuidArray",
-        "Int8",
-        "Int8"
+        "Uuid",
+        "Bytea",
+        "Uuid",
+        "Timestamptz"
       ]
     },
     "nullable": [
       false,
       false,
       false,
-      true,
       false,
       false,
       false,
@@ -107,6 +114,8 @@
       false,
       true,
       true,
+      true,
+      false,
       true,
       true,
       false,
@@ -114,5 +123,5 @@
       false
     ]
   },
-  "hash": "0f5cc21cb497a96090fb90428f8631075cbec22254fef793af794292ffb71daa"
+  "hash": "d239db30e608501b28c73cd2b39ffa7d3e1ec77560d21705513702b2c1a69b1c"
 }

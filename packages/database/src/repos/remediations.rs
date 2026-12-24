@@ -23,6 +23,8 @@ pub struct RemediationRequestRow {
     pub approved_by: Option<Uuid>,
     pub approved_at: Option<DateTime<Utc>>,
     pub rejection_reason: Option<String>,
+    pub payload_digest: Vec<u8>,
+    pub signature: Option<Vec<u8>>,
     pub signing_key_id: Option<String>,
     pub nonce: Uuid,
     pub expires_at: DateTime<Utc>,
@@ -62,6 +64,7 @@ pub struct SignedApprovalMaterials {
 pub struct ApprovedRemediation {
     pub request: RemediationRequestRow,
     pub canonical_payload: Vec<u8>,
+    pub payload_digest: Vec<u8>,
     pub signature: Vec<u8>,
     pub signing_key_id: String,
 }
@@ -114,7 +117,8 @@ pub async fn list_remediations(
                     rr.id, rr.org_id, rr.agent_id, a.host_group_id,
                     rr.kind, rr.target_ref, rr.dry_run, rr.status,
                     rr.requested_by, rr.approved_by, rr.approved_at,
-                    rr.rejection_reason, rr.signing_key_id, rr.nonce,
+                    rr.rejection_reason, rr.payload_digest, rr.signature,
+                    rr.signing_key_id, rr.nonce,
                     rr.expires_at, rr.created_at
                 FROM remediation_requests rr
                 JOIN agents a ON a.org_id = rr.org_id AND a.id = rr.agent_id
@@ -193,6 +197,8 @@ pub async fn list_remediations(
                             approved_by: r.approved_by,
                             approved_at: r.approved_at,
                             rejection_reason: r.rejection_reason,
+                            payload_digest: r.payload_digest,
+                            signature: r.signature,
                             signing_key_id: r.signing_key_id,
                             nonce: r.nonce,
                             expires_at: r.expires_at,
@@ -269,7 +275,8 @@ pub async fn create_remediation_request(
                 RETURNING
                     id, org_id, agent_id, kind, target_ref, dry_run,
                     status, requested_by, approved_by, approved_at,
-                    rejection_reason, signing_key_id, nonce, expires_at, created_at
+                    rejection_reason, payload_digest, signature,
+                    signing_key_id, nonce, expires_at, created_at
                 "#,
                 request_id,
                 org_id,
@@ -319,6 +326,8 @@ pub async fn create_remediation_request(
                 approved_by: row.approved_by,
                 approved_at: row.approved_at,
                 rejection_reason: row.rejection_reason,
+                payload_digest: row.payload_digest,
+                signature: row.signature,
                 signing_key_id: row.signing_key_id,
                 nonce: row.nonce,
                 expires_at: row.expires_at,
@@ -392,7 +401,8 @@ pub async fn reject_remediation_request(
                 RETURNING
                     id, org_id, agent_id, kind, target_ref, dry_run,
                     status, requested_by, approved_by, approved_at,
-                    rejection_reason, signing_key_id, nonce, expires_at, created_at
+                    rejection_reason, payload_digest, signature,
+                    signing_key_id, nonce, expires_at, created_at
                 "#,
                 org_id,
                 request_id,
@@ -413,7 +423,10 @@ pub async fn reject_remediation_request(
                     resource_id: &row.id.to_string(),
                     outcome: "success",
                     ip_address: None,
-                    metadata: json_obj([("reason", JsonValue::from(reason.as_str()))]),
+                    metadata: json_obj([
+                        ("agent_id", JsonValue::from(row.agent_id.to_string())),
+                        ("reason", JsonValue::from(reason.as_str())),
+                    ]),
                 },
             )
             .await?;
@@ -431,6 +444,8 @@ pub async fn reject_remediation_request(
                 approved_by: row.approved_by,
                 approved_at: row.approved_at,
                 rejection_reason: row.rejection_reason,
+                payload_digest: row.payload_digest,
+                signature: row.signature,
                 signing_key_id: row.signing_key_id,
                 nonce: row.nonce,
                 expires_at: row.expires_at,
@@ -549,7 +564,8 @@ where
                 RETURNING
                     id, org_id, agent_id, kind, target_ref, dry_run,
                     status, requested_by, approved_by, approved_at,
-                    rejection_reason, signing_key_id, nonce, expires_at, created_at
+                    rejection_reason, payload_digest, signature,
+                    signing_key_id, nonce, expires_at, created_at
                 "#,
                 org_id,
                 request_id,
@@ -599,12 +615,15 @@ where
                     approved_by: row.approved_by,
                     approved_at: row.approved_at,
                     rejection_reason: row.rejection_reason,
+                    payload_digest: row.payload_digest,
+                    signature: row.signature,
                     signing_key_id: row.signing_key_id,
                     nonce: row.nonce,
                     expires_at: row.expires_at,
                     created_at: row.created_at,
                 },
                 canonical_payload: signed.canonical_payload,
+                payload_digest: signed.payload_digest,
                 signature: signed.signature,
                 signing_key_id: signed.signing_key_id,
             })))
