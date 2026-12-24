@@ -66,6 +66,7 @@ struct OidcAuthCodeRecord {
     nonce: String,
     code_challenge: String,
     email: String,
+    email_verified: bool,
     sub: String,
     groups: Vec<String>,
     tamper_nonce: bool,
@@ -80,6 +81,10 @@ struct TestOidcState {
     e_b64: String,
     codes: Arc<RwLock<HashMap<String, OidcAuthCodeRecord>>>,
     next_tamper_nonce: Arc<RwLock<bool>>,
+    next_email: Arc<RwLock<String>>,
+    next_email_verified: Arc<RwLock<bool>>,
+    next_sub: Arc<RwLock<String>>,
+    next_groups: Arc<RwLock<Vec<String>>>,
 }
 
 impl TestOidcState {
@@ -129,6 +134,10 @@ impl TestOidcState {
             e_b64: "AQAB".to_string(),
             codes: Arc::new(RwLock::new(HashMap::new())),
             next_tamper_nonce: Arc::new(RwLock::new(false)),
+            next_email: Arc::new(RwLock::new("oidc.user@orga.test".to_string())),
+            next_email_verified: Arc::new(RwLock::new(true)),
+            next_sub: Arc::new(RwLock::new("oidc-sub-1".to_string())),
+            next_groups: Arc::new(RwLock::new(vec!["sec-operators".to_string()])),
         }
     }
 }
@@ -176,14 +185,19 @@ async fn oidc_authorize(
     assert_eq!(q.code_challenge_method.as_deref(), Some("S256"));
     let code = Uuid::new_v4().to_string();
     let tamper_nonce = *st.next_tamper_nonce.read().await;
+    let email = st.next_email.read().await.clone();
+    let email_verified = *st.next_email_verified.read().await;
+    let sub = st.next_sub.read().await.clone();
+    let groups = st.next_groups.read().await.clone();
     st.codes.write().await.insert(
         code.clone(),
         OidcAuthCodeRecord {
             nonce: q.nonce.unwrap_or_default(),
             code_challenge: q.code_challenge.unwrap_or_default(),
-            email: "oidc.user@orga.test".to_string(),
-            sub: "oidc-sub-1".to_string(),
-            groups: vec!["sec-operators".to_string()],
+            email,
+            email_verified,
+            sub,
+            groups,
             tamper_nonce,
         },
     );
@@ -251,7 +265,7 @@ async fn oidc_token(
         iat: now,
         nonce,
         email: rec.email,
-        email_verified: true,
+        email_verified: rec.email_verified,
         name: "OIDC User".to_string(),
         groups: rec.groups,
     };
@@ -398,6 +412,42 @@ async fn login_user(
     .await;
     assert_eq!(resp.status(), StatusCode::OK, "login failed for {email}");
     read_json(resp).await
+}
+
+async fn drive_oidc_callback(
+    http: &openidconnect::reqwest::Client,
+    base: &str,
+    org_slug: &str,
+) -> openidconnect::reqwest::Response {
+    let start_resp = http
+        .get(format!("{base}/api/v1/auth/oidc/start?org_slug={org_slug}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(start_resp.status(), StatusCode::OK);
+    let start = read_json(start_resp).await;
+    let authz = http
+        .get(start["authorization_url"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(authz.status(), StatusCode::TEMPORARY_REDIRECT);
+    let loc =
+        openidconnect::url::Url::parse(authz.headers().get("location").unwrap().to_str().unwrap())
+            .unwrap();
+    let code = loc
+        .query_pairs()
+        .find(|(k, _)| k == "code")
+        .unwrap()
+        .1
+        .into_owned();
+    http.get(format!(
+        "{base}/api/v1/auth/oidc/callback?code={code}&state={}",
+        start["state"].as_str().unwrap()
+    ))
+    .send()
+    .await
+    .unwrap()
 }
 
 #[tokio::test]
@@ -718,6 +768,64 @@ async fn phase5_auth_oidc_rbac_dispatch_and_sse_suite() {
     .await;
     assert_eq!(post_logout_refresh.status(), StatusCode::UNAUTHORIZED);
 
+    // Wrong password records auth.login_failed audit log
+    let bad_login = send_json(
+        http.post(format!("{http_base}/api/v1/auth/login")),
+        &json!({ "email": "owner@orga.test", "password": "WrongPassword!" }),
+    )
+    .await;
+    assert_eq!(bad_login.status(), StatusCode::UNAUTHORIZED);
+    let login_fail_audits: i64 = with_tenant_tx(&app, &sys_a, move |tx| {
+        Box::pin(async move {
+            let c = sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM audit_logs WHERE action = 'auth.login_failed' AND outcome = 'denied'",
+            )
+            .fetch_one(&mut **tx)
+            .await?;
+            Ok::<i64, DatabaseError>(c)
+        })
+    })
+    .await
+    .unwrap();
+    assert!(
+        login_fail_audits >= 1,
+        "expected auth.login_failed audit row"
+    );
+
+    // Cross-user logout returns 403, writes auth.logout_denied, and leaves target token active
+    let target_admin_login =
+        login_user(&http, &http_base, "admin@orga.test", "AdminPass123!").await;
+    let target_admin_rt = target_admin_login["refresh_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let cross_logout = send_json(
+        http.post(format!("{http_base}/api/v1/auth/logout"))
+            .bearer_auth(&owner_access),
+        &json!({ "refresh_token": target_admin_rt }),
+    )
+    .await;
+    assert_eq!(cross_logout.status(), StatusCode::FORBIDDEN);
+    let logout_denied_audits: i64 = with_tenant_tx(&app, &sys_a, move |tx| {
+        Box::pin(async move {
+            let c = sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM audit_logs WHERE action = 'auth.logout_denied' AND outcome = 'denied'",
+            )
+            .fetch_one(&mut **tx)
+            .await?;
+            Ok::<i64, DatabaseError>(c)
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(logout_denied_audits, 1);
+    let still_active_refresh = send_json(
+        http.post(format!("{http_base}/api/v1/auth/refresh")),
+        &json!({ "refresh_token": target_admin_rt }),
+    )
+    .await;
+    assert_eq!(still_active_refresh.status(), StatusCode::OK);
+
     // -------------------------------------------------------------------------
     // 2. Real Local OIDC PKCE Flow (valid + invalid state + tampered nonce)
     // -------------------------------------------------------------------------
@@ -814,6 +922,104 @@ async fn phase5_auth_oidc_rbac_dispatch_and_sse_suite() {
         .unwrap();
     assert_eq!(tampered_cb.status(), StatusCode::UNAUTHORIZED);
     *oidc_state.next_tamper_nonce.write().await = false;
+
+    // OIDC query validation (422 on empty org_slug / code / state)
+    assert_eq!(
+        http.get(format!("{http_base}/api/v1/auth/oidc/start?org_slug="))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        http.get(format!(
+            "{http_base}/api/v1/auth/oidc/callback?code=&state=abc"
+        ))
+        .send()
+        .await
+        .unwrap()
+        .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        http.get(format!(
+            "{http_base}/api/v1/auth/oidc/callback?code=abc&state="
+        ))
+        .send()
+        .await
+        .unwrap()
+        .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    // PATCH /api/v1/orgs/current with invalid oidc_config returns 422
+    let bad_oidc_patch = send_json(
+        http.patch(format!("{http_base}/api/v1/orgs/current"))
+            .bearer_auth(&owner_access),
+        &json!({
+            "oidc_config": {
+                "issuer_url": "not-a-valid-url",
+                "client_id": ""
+            }
+        }),
+    )
+    .await;
+    assert_eq!(bad_oidc_patch.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Unmapped OIDC role returns 403 and records auth.oidc_failed audit log
+    *oidc_state.next_groups.write().await = vec!["unmapped-group".to_string()];
+    let unmapped_cb = drive_oidc_callback(&http, &http_base, "org-a").await;
+    assert_eq!(unmapped_cb.status(), StatusCode::FORBIDDEN);
+    *oidc_state.next_groups.write().await = vec!["sec-operators".to_string()];
+
+    let oidc_fail_audits: i64 = with_tenant_tx(&app, &sys_a, move |tx| {
+        Box::pin(async move {
+            let c = sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM audit_logs WHERE action = 'auth.oidc_failed' AND outcome = 'denied'",
+            )
+            .fetch_one(&mut **tx)
+            .await?;
+            Ok::<i64, DatabaseError>(c)
+        })
+    })
+    .await
+    .unwrap();
+    assert!(oidc_fail_audits >= 1, "expected auth.oidc_failed audit row");
+
+    // OIDC login with email_verified: false fails closed (401/403)
+    *oidc_state.next_email.write().await = "unverified@orga.test".to_string();
+    *oidc_state.next_sub.write().await = "oidc-sub-unverified".to_string();
+    *oidc_state.next_email_verified.write().await = false;
+    let unverified_cb = drive_oidc_callback(&http, &http_base, "org-a").await;
+    assert!(
+        unverified_cb.status() == StatusCode::UNAUTHORIZED
+            || unverified_cb.status() == StatusCode::FORBIDDEN,
+        "unverified email must fail closed, got {}",
+        unverified_cb.status()
+    );
+    *oidc_state.next_email_verified.write().await = true;
+
+    // OIDC login matching existing local user email returns 403 without overwriting auth_provider/oidc_subject
+    *oidc_state.next_email.write().await = "owner@orga.test".to_string();
+    *oidc_state.next_sub.write().await = "oidc-sub-forged-owner".to_string();
+    *oidc_state.next_groups.write().await = vec!["sec-admins".to_string()];
+    let conflict_cb = drive_oidc_callback(&http, &http_base, "org-a").await;
+    assert_eq!(conflict_cb.status(), StatusCode::FORBIDDEN);
+    let (owner_provider, owner_sub): (String, Option<String>) = sqlx::query_as(
+        "SELECT auth_provider, oidc_subject FROM users WHERE email = 'owner@orga.test'",
+    )
+    .fetch_one(&migrator)
+    .await
+    .unwrap();
+    assert_eq!(owner_provider, "local");
+    assert!(
+        owner_sub.is_none(),
+        "local account oidc_subject must remain NULL, got {owner_sub:?}"
+    );
+    *oidc_state.next_email.write().await = "oidc.user@orga.test".to_string();
+    *oidc_state.next_sub.write().await = "oidc-sub-1".to_string();
+    *oidc_state.next_groups.write().await = vec!["sec-operators".to_string()];
 
     // -------------------------------------------------------------------------
     // 3. RBAC Matrix, Host-Group Scope, 422 Validation, ControlStream & Revoke
@@ -1069,15 +1275,90 @@ async fn phase5_auth_oidc_rbac_dispatch_and_sse_suite() {
         .status(),
         StatusCode::FORBIDDEN
     );
-    // Auditor can read audit logs (200)
+    // Audit logs RBAC: Operator -> 403; Auditor / Admin / Owner -> 200
     assert_eq!(
         http.get(format!("{http_base}/api/v1/audit-logs"))
-            .bearer_auth(&aud_tok)
+            .bearer_auth(&op_hg1_tok)
             .send()
             .await
             .unwrap()
             .status(),
-        StatusCode::OK
+        StatusCode::FORBIDDEN
+    );
+    for tok in [&aud_tok, &admin_tok, &owner_access] {
+        assert_eq!(
+            http.get(format!("{http_base}/api/v1/audit-logs"))
+                .bearer_auth(tok)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+    }
+
+    // Host-group validation: non-existent host_group_ids on policy -> 422
+    let unknown_hg = Uuid::new_v4();
+    let bad_hg_policy = send_json(
+        http.post(format!("{http_base}/api/v1/policies"))
+            .bearer_auth(&admin_tok),
+        &json!({
+            "name": "bad-hg-policy",
+            "engine": "openscap",
+            "target_type": "host",
+            "profile_id": "cis",
+            "content_ref": "/scap/cis.xml",
+            "host_group_ids": [unknown_hg]
+        }),
+    )
+    .await;
+    assert_eq!(bad_hg_policy.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Foreign tenant host_group_ids UUID on policy -> 422
+    let foreign_hg_policy = send_json(
+        http.post(format!("{http_base}/api/v1/policies"))
+            .bearer_auth(&org_b_tok),
+        &json!({
+            "name": "foreign-hg-policy",
+            "engine": "openscap",
+            "target_type": "host",
+            "profile_id": "cis",
+            "content_ref": "/scap/cis.xml",
+            "host_group_ids": [hg_1]
+        }),
+    )
+    .await;
+    assert_eq!(foreign_hg_policy.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Host-group validation: scan on agent outside policy.host_group_ids -> 422
+    let hg1_policy_resp = send_json(
+        http.post(format!("{http_base}/api/v1/policies"))
+            .bearer_auth(&admin_tok),
+        &json!({
+            "name": "hg1-only-policy",
+            "engine": "openscap",
+            "target_type": "host",
+            "profile_id": "cis",
+            "content_ref": "/scap/cis.xml",
+            "host_group_ids": [hg_1]
+        }),
+    )
+    .await;
+    assert_eq!(hg1_policy_resp.status(), StatusCode::CREATED);
+    let hg1_policy_id = read_json(hg1_policy_resp).await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let out_of_policy_scan = send_json(
+        http.post(format!("{http_base}/api/v1/scans"))
+            .bearer_auth(&admin_tok),
+        &json!({ "agent_id": agent_2_id, "policy_id": hg1_policy_id }),
+    )
+    .await;
+    assert_eq!(
+        out_of_policy_scan.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
     );
 
     // Connect agent_1 to ControlStream over mTLS, trigger POST /api/v1/scans -> ScanCommand arrives
