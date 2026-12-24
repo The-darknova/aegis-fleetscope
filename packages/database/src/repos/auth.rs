@@ -6,7 +6,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::error::Result;
-use crate::tenant::OrgRole;
+use crate::tenant::{with_tenant_tx, OrgRole, TenantContext};
 
 #[derive(Debug, Clone)]
 pub struct LoginUserRecord {
@@ -328,4 +328,84 @@ pub async fn revoke_refresh_by_hash(
     };
     revoke_refresh_family(pool, family_id).await?;
     Ok(Some((user_id, org_id, family_id)))
+}
+
+/// Upserts an OIDC-authenticated user and synchronizes their organization membership role.
+pub async fn upsert_oidc_user_and_membership(
+    pool: &PgPool,
+    org_id: Uuid,
+    email: &str,
+    display_name: &str,
+    oidc_issuer: &str,
+    oidc_subject: &str,
+    role: OrgRole,
+) -> Result<UserMembershipRecord> {
+    let canonical_email = email.trim().to_ascii_lowercase();
+    let user_id = sqlx::query_scalar!(
+        r#"
+        INSERT INTO users (
+            email, display_name, auth_provider, oidc_issuer, oidc_subject, is_active
+        )
+        VALUES ($1, $2, 'oidc', $3, $4, true)
+        ON CONFLICT (email) DO UPDATE
+        SET display_name = EXCLUDED.display_name,
+            oidc_issuer = EXCLUDED.oidc_issuer,
+            oidc_subject = EXCLUDED.oidc_subject,
+            updated_at = now()
+        RETURNING id
+        "#,
+        canonical_email,
+        display_name,
+        oidc_issuer,
+        oidc_subject,
+    )
+    .fetch_one(pool)
+    .await?;
+
+    let ctx = TenantContext::for_system(org_id);
+    let membership = with_tenant_tx(pool, &ctx, move |tx| {
+        Box::pin(async move {
+            sqlx::query!(
+                r#"
+                INSERT INTO org_memberships (org_id, user_id, role)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (org_id, user_id) DO UPDATE
+                SET role = EXCLUDED.role
+                "#,
+                org_id,
+                user_id,
+                role.as_str(),
+            )
+            .execute(&mut **tx)
+            .await?;
+
+            let row = sqlx::query!(
+                r#"
+                SELECT
+                    o.slug AS org_slug,
+                    o.name AS org_name,
+                    m.allowed_host_group_ids
+                FROM org_memberships AS m
+                INNER JOIN organizations AS o ON o.id = m.org_id
+                WHERE m.org_id = $1 AND m.user_id = $2
+                LIMIT 1
+                "#,
+                org_id,
+                user_id,
+            )
+            .fetch_one(&mut **tx)
+            .await?;
+
+            Ok::<UserMembershipRecord, crate::error::DatabaseError>(UserMembershipRecord {
+                org_id,
+                org_slug: row.org_slug,
+                org_name: row.org_name,
+                role,
+                allowed_host_group_ids: row.allowed_host_group_ids,
+            })
+        })
+    })
+    .await?;
+
+    Ok(membership)
 }

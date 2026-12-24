@@ -34,6 +34,7 @@ pub struct BackendConfig {
     pub remediation_signing_key_path: PathBuf,
     pub remediation_public_key_path: PathBuf,
     pub agent_cert_ttl_days: u32,
+    pub oidc_redirect_url: String,
 }
 
 impl BackendConfig {
@@ -159,6 +160,11 @@ impl BackendConfig {
             ));
         }
 
+        let oidc_redirect_url = std::env::var("OIDC_REDIRECT_URL")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| "https://127.0.0.1:8443/api/v1/auth/oidc/callback".to_string());
+
         let cfg = Self {
             env,
             database_url,
@@ -177,6 +183,7 @@ impl BackendConfig {
             remediation_signing_key_path,
             remediation_public_key_path,
             agent_cert_ttl_days,
+            oidc_redirect_url,
         };
         cfg.validate()?;
         Ok(cfg)
