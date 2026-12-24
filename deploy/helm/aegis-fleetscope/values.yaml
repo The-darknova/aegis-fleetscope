@@ -4,7 +4,7 @@ global:
 backend:
   replicaCount: 2
   image:
-    repository: ghcr.io/aegis-fleetscope/backend
+    repository: ghcr.io/the-darknova/aegis-fleetscope-backend
     tag: "3.0.0"
     pullPolicy: IfNotPresent
   service:
@@ -21,7 +21,7 @@ backend:
 worker:
   replicaCount: 2
   image:
-    repository: ghcr.io/aegis-fleetscope/backend
+    repository: ghcr.io/the-darknova/aegis-fleetscope-backend
     tag: "3.0.0"
     pullPolicy: IfNotPresent
   resources:
@@ -35,7 +35,7 @@ worker:
 dashboard:
   replicaCount: 2
   image:
-    repository: ghcr.io/aegis-fleetscope/dashboard
+    repository: ghcr.io/the-darknova/aegis-fleetscope-dashboard
     tag: "3.0.0"
     pullPolicy: IfNotPresent
   service:

@@ -39,7 +39,7 @@ For day-2 administration, rotation, backup/restore, and troubleshooting, see [do
 ### Step 1: Clone and Configure Environment
 
 ```bash
-git clone <repository-url> aegis-fleetscope
+git clone https://github.com/The-darknova/aegis-fleetscope.git
 cd aegis-fleetscope
 cp .env.example .env
 ```
@@ -269,7 +269,7 @@ Before installing or upgrading the release, run `aegis-backend migrate` using `M
 
 ```bash
 kubectl -n aegis run aegis-migrate --rm -i --restart=Never \
-  --image=ghcr.io/aegis-fleetscope/backend:3.0.0 \
+  --image=ghcr.io/the-darknova/aegis-fleetscope-backend:3.0.0 \
   --env="AEGIS_ENV=production" \
   --env="MIGRATOR_DATABASE_URL=postgres://aegis_migrator:<STRONG_MIGRATOR_PASSWORD>@postgres.aegis.svc:5432/aegis_fleetscope" \
   --env="DATABASE_URL=postgres://aegis_app:<STRONG_APP_PASSWORD>@postgres.aegis.svc:5432/aegis_fleetscope" \
@@ -296,19 +296,19 @@ Create a `values-prod.yaml` override based on [deploy/helm/aegis-fleetscope/valu
 backend:
   replicaCount: 2
   image:
-    repository: ghcr.io/aegis-fleetscope/backend
+    repository: ghcr.io/the-darknova/aegis-fleetscope-backend
     tag: "3.0.0"
 
 worker:
   replicaCount: 2
   image:
-    repository: ghcr.io/aegis-fleetscope/backend
+    repository: ghcr.io/the-darknova/aegis-fleetscope-backend
     tag: "3.0.0"
 
 dashboard:
   replicaCount: 2
   image:
-    repository: ghcr.io/aegis-fleetscope/dashboard
+    repository: ghcr.io/the-darknova/aegis-fleetscope-dashboard
     tag: "3.0.0"
 
 config:
