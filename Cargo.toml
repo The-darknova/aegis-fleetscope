@@ -62,7 +62,8 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 rustls-pki-types = "1.11"
 rustls-pemfile = "2.2"
 rcgen = { version = "0.13", features = ["pem", "x509-parser"] }
-x509-parser = "0.17"
+x509-parser = { version = "0.17", features = ["verify"] }
+time = "0.3"
 ed25519-dalek = { version = "2", features = ["rand_core", "pkcs8", "pem"] }
 argon2 = "0.5"
 jsonwebtoken = "9"
