@@ -2,14 +2,16 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use aegis_proto::aegis::v1::agent_service_client::AgentServiceClient;
-use aegis_proto::aegis::v1::{EnrollRequest, HostMetadata};
+use aegis_proto::aegis::v1::{EnrollRequest, HostMetadata, RenewCertificateRequest};
 use aegis_proto::parse_spiffe_uri;
+use chrono::{DateTime, Utc};
 use hyper_util::rt::TokioIo;
 use rcgen::{CertificateParams, DnType, KeyPair, PKCS_ECDSA_P256_SHA256};
 use rustls::RootCertStore;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use thiserror::Error;
 use tokio::net::TcpStream;
+use tokio::sync::watch;
 use tokio_rustls::TlsConnector;
 use tonic::transport::{Channel, Endpoint, Uri};
 use tower::service_fn;
@@ -301,6 +303,155 @@ fn load_external_identity(
     Ok(state)
 }
 
+/// Extracts `(not_before, not_after)` from a PEM-encoded X.509 certificate.
+pub fn cert_validity_window_from_pem(
+    cert_pem: &[u8],
+) -> Result<(DateTime<Utc>, DateTime<Utc>), IdentityError> {
+    let (_, pem) = parse_x509_pem(cert_pem)
+        .map_err(|e| IdentityError::InvalidData(format!("parse cert PEM: {e}")))?;
+    let (_, cert) = X509Certificate::from_der(&pem.contents)
+        .map_err(|e| IdentityError::InvalidData(format!("parse cert DER: {e}")))?;
+
+    let not_before = DateTime::from_timestamp(cert.validity().not_before.timestamp(), 0)
+        .ok_or_else(|| IdentityError::InvalidData("invalid cert notBefore".to_string()))?;
+    let not_after = DateTime::from_timestamp(cert.validity().not_after.timestamp(), 0)
+        .ok_or_else(|| IdentityError::InvalidData("invalid cert notAfter".to_string()))?;
+
+    Ok((not_before, not_after))
+}
+
+/// Computes the duration to wait until 70% of the certificate's lifetime has elapsed.
+pub fn compute_renewal_delay(
+    not_before: DateTime<Utc>,
+    not_after: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> std::time::Duration {
+    let total_ms = (not_after - not_before).num_milliseconds();
+    if total_ms <= 0 {
+        return std::time::Duration::ZERO;
+    }
+
+    let elapsed_target_ms = (total_ms.saturating_mul(7)) / 10;
+    let renew_at = not_before + chrono::Duration::milliseconds(elapsed_target_ms);
+    if now >= renew_at {
+        return std::time::Duration::ZERO;
+    }
+
+    (renew_at - now)
+        .to_std()
+        .unwrap_or(std::time::Duration::ZERO)
+}
+
+/// Rotates keypair + CSR over mTLS `RenewCertificate` and atomically persists rotated cert + keys.
+pub async fn renew_certificate_once(
+    cfg: &AgentConfig,
+    storage: &AgentStorage,
+    current: &PersistedAgentState,
+    hostname: &str,
+) -> Result<PersistedAgentState, IdentityError> {
+    let (new_key_pem, csr_pem) = generate_keypair_and_csr(hostname)?;
+    let channel = connect_tls13_channel(
+        &cfg.server_endpoint,
+        cfg.server_domain_override.as_deref(),
+        &current.ca_cert_pem,
+        Some((&current.client_cert_pem, &current.client_key_pem)),
+    )
+    .await?;
+
+    let mut client = AgentServiceClient::new(channel);
+    let resp = client
+        .renew_certificate(RenewCertificateRequest { csr_pem })
+        .await?
+        .into_inner();
+
+    let new_state = PersistedAgentState {
+        identity: PersistedIdentity {
+            org_id: current.identity.org_id,
+            agent_id: current.identity.agent_id,
+            not_after_rfc3339: resp.not_after_rfc3339,
+        },
+        client_cert_pem: resp.client_cert_pem,
+        client_key_pem: new_key_pem,
+        ca_cert_pem: resp.ca_cert_pem,
+        remediation_public_keys: resp
+            .remediation_public_keys
+            .iter()
+            .map(StoredSigningKey::from_proto)
+            .collect(),
+    };
+
+    storage.save_all(&new_state)?;
+    Ok(new_state)
+}
+
+/// Spawns the background certificate renewal actor scheduling rotation at 70% cert lifetime.
+pub fn spawn_renewal_actor(
+    cfg: AgentConfig,
+    storage: AgentStorage,
+    state_tx: watch::Sender<PersistedAgentState>,
+    hostname: String,
+    mut shutdown_rx: watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            if *shutdown_rx.borrow() {
+                break;
+            }
+
+            let current = state_tx.borrow().clone();
+            let wait_duration = match cert_validity_window_from_pem(&current.client_cert_pem) {
+                Ok((nb, na)) => compute_renewal_delay(nb, na, Utc::now()),
+                Err(err) => {
+                    tracing::warn!(error = %err, "failed to parse cert validity; retrying in 60s");
+                    std::time::Duration::from_secs(60)
+                }
+            };
+
+            tokio::select! {
+                _ = shutdown_rx.changed() => {
+                    if *shutdown_rx.borrow() {
+                        break;
+                    }
+                }
+                _ = tokio::time::sleep(wait_duration) => {
+                    match cfg.enrollment_mode {
+                        EnrollmentMode::External => {
+                            if let Ok(reloaded) = load_external_identity(&cfg, &storage) {
+                                let _ = state_tx.send(reloaded);
+                            }
+                            // Check external files periodically rather than busy-looping when near 70%
+                            tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+                        }
+                        EnrollmentMode::Token => {
+                            match renew_certificate_once(&cfg, &storage, &current, &hostname).await {
+                                Ok(new_state) => {
+                                    tracing::info!(
+                                        org_id = %new_state.identity.org_id,
+                                        agent_id = %new_state.identity.agent_id,
+                                        not_after = %new_state.identity.not_after_rfc3339,
+                                        "proactively renewed mTLS agent certificate at 70% lifetime"
+                                    );
+                                    let _ = state_tx.send(new_state);
+                                }
+                                Err(err) => {
+                                    tracing::warn!(
+                                        error = %err,
+                                        "proactive certificate renewal failed; retrying in 30s"
+                                    );
+                                    tokio::select! {
+                                        _ = shutdown_rx.changed() => {}
+                                        _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,5 +487,43 @@ mod tests {
         let cfg = build_tls13_client_config(ca_cert.pem().as_bytes(), None)
             .expect("TLS 1.3 client config");
         assert_eq!(cfg.alpn_protocols, vec![b"h2".to_vec()]);
+    }
+
+    #[test]
+    fn renewal_schedule_at_70_percent_elapsed() {
+        let nb = DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+        let na = nb + chrono::Duration::days(7); // 604800 secs; 70% = 423360 secs
+
+        let delay_at_start = compute_renewal_delay(nb, na, nb);
+        assert_eq!(delay_at_start.as_secs(), 423_360);
+
+        // At 50% elapsed (3.5 days = 302400 secs), remaining to 70% is 120960 secs
+        let at_half = nb + chrono::Duration::seconds(302_400);
+        assert_eq!(compute_renewal_delay(nb, na, at_half).as_secs(), 120_960);
+
+        // At 75% elapsed (near-expiry): renew immediately
+        let near_expiry = nb + chrono::Duration::seconds(450_000);
+        assert_eq!(
+            compute_renewal_delay(nb, na, near_expiry),
+            std::time::Duration::ZERO
+        );
+
+        // Already expired or invalid window: renew immediately
+        let expired = na + chrono::Duration::hours(1);
+        assert_eq!(
+            compute_renewal_delay(nb, na, expired),
+            std::time::Duration::ZERO
+        );
+        assert_eq!(compute_renewal_delay(na, nb, nb), std::time::Duration::ZERO);
+    }
+
+    #[test]
+    fn parses_cert_validity_window_from_pem() {
+        let params = CertificateParams::new(vec!["agent.local".to_string()]).unwrap();
+        let key = KeyPair::generate().unwrap();
+        let cert = params.self_signed(&key).unwrap();
+
+        let (nb, na) = cert_validity_window_from_pem(cert.pem().as_bytes()).unwrap();
+        assert!(na > nb);
     }
 }
