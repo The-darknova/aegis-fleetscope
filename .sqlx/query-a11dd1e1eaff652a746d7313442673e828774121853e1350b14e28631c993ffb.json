@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                UPDATE enrollment_tokens\n                SET revoked_at = COALESCE(revoked_at, now())\n                WHERE org_id = $1 AND id = $2\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a11dd1e1eaff652a746d7313442673e828774121853e1350b14e28631c993ffb"
+}

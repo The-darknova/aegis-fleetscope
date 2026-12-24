@@ -1,0 +1,102 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                UPDATE policies\n                SET\n                    name = COALESCE($3, name),\n                    profile_id = COALESCE($4, profile_id),\n                    content_ref = COALESCE($5, content_ref),\n                    content_sha256 = COALESCE($6, content_sha256),\n                    schedule_cron = COALESCE($7, schedule_cron),\n                    host_group_ids = COALESCE($8, host_group_ids),\n                    is_enabled = COALESCE($9, is_enabled),\n                    updated_at = now()\n                WHERE org_id = $1 AND id = $2\n                RETURNING\n                    id, org_id, name, engine, target_type, profile_id,\n                    content_ref, content_sha256, schedule_cron, host_group_ids,\n                    is_enabled, created_at, updated_at\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "engine",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "target_type",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "profile_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "content_ref",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "content_sha256",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "schedule_cron",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "host_group_ids",
+        "type_info": "UuidArray"
+      },
+      {
+        "ordinal": 10,
+        "name": "is_enabled",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 11,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 12,
+        "name": "updated_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "UuidArray",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "089a0f836e4a047dd76ca3063860918df7cbcfbdb05f79c68009bb5dca9f869e"
+}

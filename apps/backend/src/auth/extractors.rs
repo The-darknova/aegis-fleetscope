@@ -153,6 +153,9 @@ mod tests {
             jwt,
             oidc_states: OidcStateStore::new(),
             oidc_redirect_url: "https://localhost/cb".to_string(),
+            nats_client: None,
+            nats_publisher: None,
+            control_dispatcher: None,
         }
     }
 

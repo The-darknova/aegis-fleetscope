@@ -1,14 +1,16 @@
+use aegis_database::repos::auth::lookup_user_by_id;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use validator::Validate;
 
+use crate::auth::extractors::AuthSession;
 use crate::auth::local::{login_local, logout_session, refresh_session, IssuedSessionTokens};
 use crate::auth::oidc::{complete_oidc_login, start_oidc_login};
 use crate::error::BackendError;
 use crate::http::dto::{
-    AuthTokenResponse, LocalLoginRequest, LogoutRequest, OidcCallbackQuery, OidcStartQuery,
-    OidcStartResponse, RefreshTokenRequest,
+    AuthMeResponse, AuthTokenResponse, LocalLoginRequest, LogoutRequest, OidcCallbackQuery,
+    OidcStartQuery, OidcStartResponse, RefreshTokenRequest,
 };
 use crate::http::AppState;
 
@@ -80,18 +82,50 @@ pub async fn post_refresh(
 #[utoipa::path(
     post,
     path = "/api/v1/auth/logout",
+    security(("bearer_auth" = [])),
     request_body = LogoutRequest,
     responses(
-        (status = 204, description = "Refresh family revoked")
+        (status = 204, description = "Refresh family revoked"),
+        (status = 401, description = "Unauthorized")
     )
 )]
 pub async fn post_logout(
+    _auth: AuthSession,
     State(state): State<AppState>,
     Json(body): Json<LogoutRequest>,
 ) -> Result<StatusCode, BackendError> {
     validate_dto(&body)?;
     logout_session(&state.pool, &body.refresh_token).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/me",
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "Authenticated session profile", body = AuthMeResponse),
+        (status = 401, description = "Unauthorized")
+    )
+)]
+pub async fn get_auth_me(
+    auth: AuthSession,
+    State(state): State<AppState>,
+) -> Result<Json<AuthMeResponse>, BackendError> {
+    let user = lookup_user_by_id(&state.pool, auth.user_id)
+        .await?
+        .ok_or_else(|| BackendError::Unauthorized("authenticated user not found".to_string()))?;
+
+    let role = auth.tenant.role.as_str().to_string();
+
+    Ok(Json(AuthMeResponse {
+        user_id: auth.user_id,
+        email: user.email,
+        display_name: user.display_name,
+        org_id: auth.tenant.org_id,
+        role,
+        host_groups: auth.tenant.allowed_host_group_ids,
+    }))
 }
 
 #[utoipa::path(

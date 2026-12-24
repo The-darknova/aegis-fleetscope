@@ -1,0 +1,86 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT\n                    id, org_id, occurred_at, actor_type, actor_id,\n                    action, resource_type, resource_id, outcome,\n                    ip_address::text AS ip_address_text, metadata\n                FROM audit_logs\n                WHERE org_id = $1\n                  AND ($2::text IS NULL OR action = $2)\n                  AND ($3::text IS NULL OR outcome = $3)\n                ORDER BY occurred_at DESC\n                LIMIT $4 OFFSET $5\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "occurred_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 3,
+        "name": "actor_type",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "actor_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 5,
+        "name": "action",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "resource_type",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "resource_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "outcome",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "ip_address_text",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "metadata",
+        "type_info": "Jsonb"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      null,
+      false
+    ]
+  },
+  "hash": "569d96670676f44a845e67552dde8faedc261d8557176f8657bce731c06abb35"
+}

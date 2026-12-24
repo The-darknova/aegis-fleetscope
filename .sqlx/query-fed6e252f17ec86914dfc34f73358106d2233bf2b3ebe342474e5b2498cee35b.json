@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                UPDATE agents\n                SET status = 'revoked', updated_at = now()\n                WHERE org_id = $1 AND id = $2\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fed6e252f17ec86914dfc34f73358106d2233bf2b3ebe342474e5b2498cee35b"
+}

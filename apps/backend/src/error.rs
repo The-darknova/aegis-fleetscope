@@ -71,6 +71,16 @@ impl IntoResponse for BackendError {
             BackendError::Database(aegis_database::DatabaseError::Forbidden(msg)) => {
                 (StatusCode::FORBIDDEN, "forbidden", msg.clone())
             }
+            BackendError::Database(aegis_database::DatabaseError::NotFound(msg)) => {
+                (StatusCode::NOT_FOUND, "not_found", msg.clone())
+            }
+            BackendError::Database(aegis_database::DatabaseError::Sqlx(sqlx::Error::Database(
+                db_err,
+            ))) if db_err.code().as_deref() == Some("23505") => (
+                StatusCode::CONFLICT,
+                "conflict",
+                "resource already exists".to_string(),
+            ),
             BackendError::Config(_)
             | BackendError::Database(_)
             | BackendError::Crypto(_)

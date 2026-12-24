@@ -94,6 +94,18 @@ pub struct ScanEventPayload {
     pub occurred_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentRevokedEventPayload {
+    pub event_id: Uuid,
+    pub event_type: String,
+    pub org_id: Uuid,
+    pub agent_id: Uuid,
+    pub host_group_id: Option<Uuid>,
+    pub resource_id: Uuid,
+    pub status: String,
+    pub occurred_at: DateTime<Utc>,
+}
+
 #[derive(Clone)]
 pub struct NatsPublisher {
     js: jetstream::Context,
@@ -174,6 +186,37 @@ impl NatsPublisher {
             .map_err(|e| BackendError::Nats(format!("NATS publish scan event failed: {e}")))?;
         ack.await
             .map_err(|e| BackendError::Nats(format!("NATS ack scan event failed: {e}")))?;
+        Ok(())
+    }
+
+    pub async fn publish_agent_revoked(
+        &self,
+        org_id: Uuid,
+        agent_id: Uuid,
+        host_group_id: Option<Uuid>,
+    ) -> Result<(), BackendError> {
+        let subject = org_events_topic(org_id, EventTopic::Agents);
+        let payload_struct = AgentRevokedEventPayload {
+            event_id: Uuid::new_v4(),
+            event_type: "agent.revoked".to_string(),
+            org_id,
+            agent_id,
+            host_group_id,
+            resource_id: agent_id,
+            status: "revoked".to_string(),
+            occurred_at: Utc::now(),
+        };
+        let payload = serde_json::to_vec(&payload_struct)
+            .map_err(|e| BackendError::Internal(format!("serialize agent revoked event: {e}")))?;
+        let ack = self
+            .js
+            .publish(subject, payload.into())
+            .await
+            .map_err(|e| {
+                BackendError::Nats(format!("NATS publish agent revoked event failed: {e}"))
+            })?;
+        ack.await
+            .map_err(|e| BackendError::Nats(format!("NATS ack agent revoked event failed: {e}")))?;
         Ok(())
     }
 }

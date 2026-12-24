@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                UPDATE agent_certificates\n                SET revoked_at = now(), revocation_reason = $3\n                WHERE org_id = $1 AND agent_id = $2 AND revoked_at IS NULL\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "70fa83d01fdf8f10774788a6d9ec7e5510376e596d9413f3a3d78adc9186a43c"
+}

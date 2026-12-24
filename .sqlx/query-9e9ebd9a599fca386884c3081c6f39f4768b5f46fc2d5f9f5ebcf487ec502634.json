@@ -1,0 +1,131 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT\n                    id, org_id, host_group_id, hostname, kind,\n                    os_name, os_version, kernel_version, arch, agent_version,\n                    capabilities, status, last_seen_at, compliance_score,\n                    vuln_critical_count, vuln_high_count, inventory,\n                    created_at, updated_at\n                FROM agents\n                WHERE org_id = $1 AND id = $2\n                LIMIT 1\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "host_group_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 3,
+        "name": "hostname",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "kind",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "os_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "os_version",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "kernel_version",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "arch",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "agent_version",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "capabilities",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 11,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 12,
+        "name": "last_seen_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 13,
+        "name": "compliance_score",
+        "type_info": "Float4"
+      },
+      {
+        "ordinal": 14,
+        "name": "vuln_critical_count",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 15,
+        "name": "vuln_high_count",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 16,
+        "name": "inventory",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 17,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 18,
+        "name": "updated_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9e9ebd9a599fca386884c3081c6f39f4768b5f46fc2d5f9f5ebcf487ec502634"
+}

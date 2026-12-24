@@ -1,12 +1,17 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use aegis_backend::auth::oidc::OidcStateStore;
 use aegis_backend::config::{AppEnv, BackendConfig, PkiMode};
+use aegis_backend::crypto::jwt::JwtManager;
 use aegis_backend::crypto::remediation_signer::RemediationSigner;
 use aegis_backend::grpc::auth_interceptor::spawn_revocation_listener;
 use aegis_backend::grpc::tls::build_mtls_server_config;
 use aegis_backend::grpc::{serve_grpc_mtls, ActiveControlStreams, AgentGrpcService};
-use aegis_backend::nats::{provision_streams, NatsPublisher};
+use aegis_backend::http::{build_router, AppState};
+use aegis_backend::nats::{
+    provision_streams, spawn_control_dispatcher, NatsControlDispatcher, NatsPublisher,
+};
 use aegis_backend::pki::external::ExternalPkiIssuer;
 use aegis_backend::pki::internal_ca::InternalCaIssuer;
 use aegis_backend::pki::CertificateIssuer;
@@ -114,33 +119,82 @@ async fn main() -> anyhow::Result<()> {
                 &rem_key_pem,
             )?);
 
+            let jwt_priv_pem = std::fs::read(&cfg.jwt_private_key_path).with_context(|| {
+                format!(
+                    "read JWT private key {}",
+                    cfg.jwt_private_key_path.display()
+                )
+            })?;
+            let jwt_pub_pem = std::fs::read(&cfg.jwt_public_key_path).with_context(|| {
+                format!("read JWT public key {}", cfg.jwt_public_key_path.display())
+            })?;
+            let jwt = Arc::new(JwtManager::from_ed_pem(&jwt_priv_pem, &jwt_pub_pem)?);
+
             let tls_config =
                 build_mtls_server_config(&ca_cert_pem, &server_cert_pem, &server_key_pem)?;
             let streams = ActiveControlStreams::new();
-            let _revocation_handle =
-                spawn_revocation_listener(nats_client, streams.clone()).await?;
-
-            let service = AgentGrpcService::new(
-                pool,
-                issuer,
-                remediation_signer,
-                cfg.agent_cert_ttl_days,
-                streams,
-                NatsPublisher::new(js),
-            );
-
-            let listener = TcpListener::bind(cfg.grpc_bind_addr)
-                .await
-                .with_context(|| format!("bind gRPC {}", cfg.grpc_bind_addr))?;
-            tracing::info!(addr = %cfg.grpc_bind_addr, "starting Tonic TLS 1.3 mTLS gRPC server");
-
             let (shutdown_tx, shutdown_rx) = watch::channel(false);
             tokio::spawn(async move {
                 let _ = tokio::signal::ctrl_c().await;
                 let _ = shutdown_tx.send(true);
             });
 
-            serve_grpc_mtls(listener, tls_config, service, shutdown_rx).await?;
+            let _revocation_handle =
+                spawn_revocation_listener(nats_client.clone(), streams.clone()).await?;
+            let _control_handle =
+                spawn_control_dispatcher(nats_client.clone(), streams.clone(), shutdown_rx.clone())
+                    .await?;
+
+            let publisher = NatsPublisher::new(js.clone());
+            let service = AgentGrpcService::new(
+                pool.clone(),
+                issuer,
+                remediation_signer,
+                cfg.agent_cert_ttl_days,
+                streams,
+                publisher.clone(),
+            );
+
+            let app_state = AppState {
+                pool,
+                jwt,
+                oidc_states: OidcStateStore::new(),
+                oidc_redirect_url: cfg.oidc_redirect_url.clone(),
+                nats_client: Some(nats_client),
+                nats_publisher: Some(publisher),
+                control_dispatcher: Some(NatsControlDispatcher::new(js)),
+            };
+            let http_router = build_router(app_state);
+            let http_listener = TcpListener::bind(cfg.http_bind_addr)
+                .await
+                .with_context(|| format!("bind HTTP {}", cfg.http_bind_addr))?;
+
+            let grpc_listener = TcpListener::bind(cfg.grpc_bind_addr)
+                .await
+                .with_context(|| format!("bind gRPC {}", cfg.grpc_bind_addr))?;
+            tracing::info!(
+                http_addr = %cfg.http_bind_addr,
+                grpc_addr = %cfg.grpc_bind_addr,
+                "starting Aegis HTTP REST and Tonic TLS 1.3 mTLS gRPC servers"
+            );
+
+            let mut http_shutdown = shutdown_rx.clone();
+            let http_fut = async move {
+                axum::serve(http_listener, http_router)
+                    .with_graceful_shutdown(async move {
+                        let _ = http_shutdown.changed().await;
+                    })
+                    .await
+                    .context("HTTP server failed")
+            };
+
+            let grpc_fut = async move {
+                serve_grpc_mtls(grpc_listener, tls_config, service, shutdown_rx)
+                    .await
+                    .map_err(anyhow::Error::from)
+            };
+
+            tokio::try_join!(http_fut, grpc_fut)?;
         }
         Command::Worker => {
             let pool = aegis_database::app_pool(&cfg.database_url, 20).await?;

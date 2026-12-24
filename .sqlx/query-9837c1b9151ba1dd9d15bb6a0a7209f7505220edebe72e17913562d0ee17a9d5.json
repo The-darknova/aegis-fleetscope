@@ -1,0 +1,97 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT\n                    cf.id, cf.scan_result_id, cf.scanned_at, cf.agent_id, cf.policy_id,\n                    cf.rule_id, cf.title, cf.severity, cf.result, cf.drift_state,\n                    cf.remediation_available, cf.fixer_id\n                FROM compliance_findings cf\n                JOIN agents a ON a.org_id = cf.org_id AND a.id = cf.agent_id\n                WHERE cf.org_id = $1\n                  AND ($2::uuid IS NULL OR cf.agent_id = $2)\n                  AND ($3::uuid IS NULL OR cf.scan_result_id = $3)\n                  AND ($4::text IS NULL OR cf.result = $4)\n                  AND ($5::text IS NULL OR cf.severity = $5)\n                  AND ($6::text IS NULL OR cf.drift_state = $6)\n                  AND (NOT $7::bool OR a.host_group_id = ANY($8))\n                ORDER BY cf.scanned_at DESC, cf.rule_id ASC\n                LIMIT $9 OFFSET $10\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "scan_result_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "scanned_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 3,
+        "name": "agent_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 4,
+        "name": "policy_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 5,
+        "name": "rule_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "title",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "severity",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "result",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "drift_state",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "remediation_available",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 11,
+        "name": "fixer_id",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Bool",
+        "UuidArray",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "9837c1b9151ba1dd9d15bb6a0a7209f7505220edebe72e17913562d0ee17a9d5"
+}

@@ -21,4 +21,7 @@ pub enum DatabaseError {
 
     #[error("forbidden: {0}")]
     Forbidden(String),
+
+    #[error("not found: {0}")]
+    NotFound(String),
 }

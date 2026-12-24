@@ -8,6 +8,25 @@ use uuid::Uuid;
 use crate::error::{DatabaseError, Result};
 use crate::tenant::{with_tenant_tx, ActorType, TenantContext};
 
+pub(crate) fn json_empty() -> JsonValue {
+    JsonValue::Object(Default::default())
+}
+
+pub(crate) fn json_obj<I, K>(entries: I) -> JsonValue
+where
+    I: IntoIterator<Item = (K, JsonValue)>,
+    K: Into<String>,
+{
+    let mut map = match JsonValue::Object(Default::default()) {
+        JsonValue::Object(m) => m,
+        _ => unreachable!(),
+    };
+    for (k, v) in entries {
+        map.insert(k.into(), v);
+    }
+    JsonValue::Object(map)
+}
+
 #[derive(Debug, Clone)]
 pub struct ConsumedEnrollmentToken {
     pub token_id: Uuid,
@@ -568,6 +587,655 @@ pub async fn insert_audit_log(
                 metadata,
             };
             insert_audit_log_tx(tx, &owned).await
+        })
+    })
+    .await
+}
+
+#[derive(Debug, Clone)]
+pub struct EnrollmentTokenRow {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    pub host_group_id: Option<Uuid>,
+    pub label: String,
+    pub max_uses: i32,
+    pub used_count: i32,
+    pub expires_at: DateTime<Utc>,
+    pub revoked_at: Option<DateTime<Utc>>,
+    pub created_by: Uuid,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AgentSummaryRow {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    pub host_group_id: Option<Uuid>,
+    pub hostname: String,
+    pub kind: String,
+    pub os_name: String,
+    pub os_version: String,
+    pub kernel_version: String,
+    pub arch: String,
+    pub agent_version: String,
+    pub capabilities: Vec<String>,
+    pub status: String,
+    pub last_seen_at: Option<DateTime<Utc>>,
+    pub compliance_score: Option<f32>,
+    pub vuln_critical_count: i32,
+    pub vuln_high_count: i32,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AgentCertificateRow {
+    pub id: Uuid,
+    pub serial_hex: String,
+    pub issuer_kind: String,
+    pub not_before: DateTime<Utc>,
+    pub not_after: DateTime<Utc>,
+    pub revoked_at: Option<DateTime<Utc>>,
+    pub revocation_reason: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AgentDetailRow {
+    pub agent: AgentSummaryRow,
+    pub inventory: JsonValue,
+    pub certificates: Vec<AgentCertificateRow>,
+}
+
+pub async fn list_enrollment_tokens(
+    pool: &PgPool,
+    ctx: &TenantContext,
+) -> Result<Vec<EnrollmentTokenRow>> {
+    let org_id = ctx.org_id;
+    with_tenant_tx(pool, ctx, move |tx| {
+        Box::pin(async move {
+            let rows = sqlx::query!(
+                r#"
+                SELECT
+                    id, org_id, host_group_id, label,
+                    max_uses, used_count, expires_at, revoked_at,
+                    created_by, created_at
+                FROM enrollment_tokens
+                WHERE org_id = $1
+                ORDER BY created_at DESC
+                "#,
+                org_id,
+            )
+            .fetch_all(&mut **tx)
+            .await?;
+
+            Ok(rows
+                .into_iter()
+                .map(|r| EnrollmentTokenRow {
+                    id: r.id,
+                    org_id: r.org_id,
+                    host_group_id: r.host_group_id,
+                    label: r.label,
+                    max_uses: r.max_uses,
+                    used_count: r.used_count,
+                    expires_at: r.expires_at,
+                    revoked_at: r.revoked_at,
+                    created_by: r.created_by,
+                    created_at: r.created_at,
+                })
+                .collect())
+        })
+    })
+    .await
+}
+
+pub async fn create_enrollment_token(
+    pool: &PgPool,
+    ctx: &TenantContext,
+    host_group_id: Option<Uuid>,
+    label: &str,
+    token_hash: &[u8],
+    max_uses: i32,
+    expires_at: DateTime<Utc>,
+) -> Result<EnrollmentTokenRow> {
+    let org_id = ctx.org_id;
+    let actor_id = ctx
+        .actor_id
+        .ok_or_else(|| DatabaseError::Forbidden("user actor_id required".to_string()))?;
+    let label = label.to_string();
+    let token_hash = token_hash.to_vec();
+
+    with_tenant_tx(pool, ctx, move |tx| {
+        Box::pin(async move {
+            if let Some(hg_id) = host_group_id {
+                let exists = sqlx::query_scalar!(
+                    r#"SELECT id FROM host_groups WHERE org_id = $1 AND id = $2 LIMIT 1"#,
+                    org_id,
+                    hg_id,
+                )
+                .fetch_optional(&mut **tx)
+                .await?;
+                if exists.is_none() {
+                    return Err(DatabaseError::NotFound(format!(
+                        "host_group {hg_id} not found"
+                    )));
+                }
+            }
+
+            let row = sqlx::query!(
+                r#"
+                INSERT INTO enrollment_tokens (
+                    org_id, host_group_id, label, token_hash,
+                    max_uses, expires_at, created_by
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
+                RETURNING
+                    id, org_id, host_group_id, label,
+                    max_uses, used_count, expires_at, revoked_at,
+                    created_by, created_at
+                "#,
+                org_id,
+                host_group_id,
+                label,
+                token_hash,
+                max_uses,
+                expires_at,
+                actor_id,
+            )
+            .fetch_one(&mut **tx)
+            .await?;
+
+            insert_audit_log_tx(
+                tx,
+                &NewAuditLog {
+                    org_id,
+                    actor_type: ActorType::User,
+                    actor_id: Some(actor_id),
+                    action: "enrollment_token.created",
+                    resource_type: "enrollment_token",
+                    resource_id: &row.id.to_string(),
+                    outcome: "success",
+                    ip_address: None,
+                    metadata: json_obj([
+                        ("label", JsonValue::from(row.label.as_str())),
+                        ("max_uses", JsonValue::from(row.max_uses)),
+                    ]),
+                },
+            )
+            .await?;
+
+            Ok(EnrollmentTokenRow {
+                id: row.id,
+                org_id: row.org_id,
+                host_group_id: row.host_group_id,
+                label: row.label,
+                max_uses: row.max_uses,
+                used_count: row.used_count,
+                expires_at: row.expires_at,
+                revoked_at: row.revoked_at,
+                created_by: row.created_by,
+                created_at: row.created_at,
+            })
+        })
+    })
+    .await
+}
+
+pub async fn revoke_enrollment_token(
+    pool: &PgPool,
+    ctx: &TenantContext,
+    token_id: Uuid,
+) -> Result<bool> {
+    let org_id = ctx.org_id;
+    let actor_id = ctx.actor_id;
+
+    with_tenant_tx(pool, ctx, move |tx| {
+        Box::pin(async move {
+            let res = sqlx::query!(
+                r#"
+                UPDATE enrollment_tokens
+                SET revoked_at = COALESCE(revoked_at, now())
+                WHERE org_id = $1 AND id = $2
+                "#,
+                org_id,
+                token_id,
+            )
+            .execute(&mut **tx)
+            .await?;
+
+            if res.rows_affected() > 0 {
+                insert_audit_log_tx(
+                    tx,
+                    &NewAuditLog {
+                        org_id,
+                        actor_type: ActorType::User,
+                        actor_id,
+                        action: "enrollment_token.revoked",
+                        resource_type: "enrollment_token",
+                        resource_id: &token_id.to_string(),
+                        outcome: "success",
+                        ip_address: None,
+                        metadata: json_empty(),
+                    },
+                )
+                .await?;
+            }
+
+            Ok(res.rows_affected() > 0)
+        })
+    })
+    .await
+}
+
+pub async fn list_agents(
+    pool: &PgPool,
+    ctx: &TenantContext,
+    status_filter: Option<&str>,
+    host_group_filter: Option<Uuid>,
+    search: Option<&str>,
+    limit: i64,
+    offset: i64,
+) -> Result<(Vec<AgentSummaryRow>, i64)> {
+    let org_id = ctx.org_id;
+    let status_filter = status_filter.map(ToString::to_string);
+    let search_pattern = search
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("%{s}%"));
+    let has_group_scope = !ctx.allowed_host_group_ids.is_empty();
+    let allowed_groups = ctx.allowed_host_group_ids.clone();
+
+    with_tenant_tx(pool, ctx, move |tx| {
+        Box::pin(async move {
+            let total = sqlx::query_scalar!(
+                r#"
+                SELECT count(*) AS "count!"
+                FROM agents
+                WHERE org_id = $1
+                  AND ($2::text IS NULL OR status = $2)
+                  AND ($3::uuid IS NULL OR host_group_id = $3)
+                  AND ($4::text IS NULL OR hostname ILIKE $4)
+                  AND (NOT $5::bool OR host_group_id = ANY($6))
+                "#,
+                org_id,
+                status_filter,
+                host_group_filter,
+                search_pattern,
+                has_group_scope,
+                &allowed_groups,
+            )
+            .fetch_one(&mut **tx)
+            .await?;
+
+            let rows = sqlx::query!(
+                r#"
+                SELECT
+                    id, org_id, host_group_id, hostname, kind,
+                    os_name, os_version, kernel_version, arch, agent_version,
+                    capabilities, status, last_seen_at, compliance_score,
+                    vuln_critical_count, vuln_high_count, created_at, updated_at
+                FROM agents
+                WHERE org_id = $1
+                  AND ($2::text IS NULL OR status = $2)
+                  AND ($3::uuid IS NULL OR host_group_id = $3)
+                  AND ($4::text IS NULL OR hostname ILIKE $4)
+                  AND (NOT $5::bool OR host_group_id = ANY($6))
+                ORDER BY created_at DESC
+                LIMIT $7 OFFSET $8
+                "#,
+                org_id,
+                status_filter,
+                host_group_filter,
+                search_pattern,
+                has_group_scope,
+                &allowed_groups,
+                limit,
+                offset,
+            )
+            .fetch_all(&mut **tx)
+            .await?;
+
+            let items = rows
+                .into_iter()
+                .map(|r| AgentSummaryRow {
+                    id: r.id,
+                    org_id: r.org_id,
+                    host_group_id: r.host_group_id,
+                    hostname: r.hostname,
+                    kind: r.kind,
+                    os_name: r.os_name,
+                    os_version: r.os_version,
+                    kernel_version: r.kernel_version,
+                    arch: r.arch,
+                    agent_version: r.agent_version,
+                    capabilities: r.capabilities,
+                    status: r.status,
+                    last_seen_at: r.last_seen_at,
+                    compliance_score: r.compliance_score,
+                    vuln_critical_count: r.vuln_critical_count,
+                    vuln_high_count: r.vuln_high_count,
+                    created_at: r.created_at,
+                    updated_at: r.updated_at,
+                })
+                .collect();
+
+            Ok((items, total))
+        })
+    })
+    .await
+}
+
+pub async fn get_agent_detail(
+    pool: &PgPool,
+    ctx: &TenantContext,
+    agent_id: Uuid,
+) -> Result<Option<AgentDetailRow>> {
+    let org_id = ctx.org_id;
+    let has_group_scope = !ctx.allowed_host_group_ids.is_empty();
+    let allowed_groups = ctx.allowed_host_group_ids.clone();
+
+    with_tenant_tx(pool, ctx, move |tx| {
+        Box::pin(async move {
+            let row = sqlx::query!(
+                r#"
+                SELECT
+                    id, org_id, host_group_id, hostname, kind,
+                    os_name, os_version, kernel_version, arch, agent_version,
+                    capabilities, status, last_seen_at, compliance_score,
+                    vuln_critical_count, vuln_high_count, inventory,
+                    created_at, updated_at
+                FROM agents
+                WHERE org_id = $1 AND id = $2
+                LIMIT 1
+                "#,
+                org_id,
+                agent_id,
+            )
+            .fetch_optional(&mut **tx)
+            .await?;
+
+            let Some(r) = row else {
+                return Ok(None);
+            };
+
+            if has_group_scope
+                && !r
+                    .host_group_id
+                    .is_some_and(|hg| allowed_groups.contains(&hg))
+            {
+                return Err(DatabaseError::Forbidden(
+                    "agent is outside allowed host group scope".to_string(),
+                ));
+            }
+
+            let cert_rows = sqlx::query!(
+                r#"
+                SELECT
+                    id, serial_hex, issuer_kind, not_before, not_after,
+                    revoked_at, revocation_reason, created_at
+                FROM agent_certificates
+                WHERE org_id = $1 AND agent_id = $2
+                ORDER BY created_at DESC
+                "#,
+                org_id,
+                agent_id,
+            )
+            .fetch_all(&mut **tx)
+            .await?;
+
+            let certificates = cert_rows
+                .into_iter()
+                .map(|c| AgentCertificateRow {
+                    id: c.id,
+                    serial_hex: c.serial_hex,
+                    issuer_kind: c.issuer_kind,
+                    not_before: c.not_before,
+                    not_after: c.not_after,
+                    revoked_at: c.revoked_at,
+                    revocation_reason: c.revocation_reason,
+                    created_at: c.created_at,
+                })
+                .collect();
+
+            Ok(Some(AgentDetailRow {
+                agent: AgentSummaryRow {
+                    id: r.id,
+                    org_id: r.org_id,
+                    host_group_id: r.host_group_id,
+                    hostname: r.hostname,
+                    kind: r.kind,
+                    os_name: r.os_name,
+                    os_version: r.os_version,
+                    kernel_version: r.kernel_version,
+                    arch: r.arch,
+                    agent_version: r.agent_version,
+                    capabilities: r.capabilities,
+                    status: r.status,
+                    last_seen_at: r.last_seen_at,
+                    compliance_score: r.compliance_score,
+                    vuln_critical_count: r.vuln_critical_count,
+                    vuln_high_count: r.vuln_high_count,
+                    created_at: r.created_at,
+                    updated_at: r.updated_at,
+                },
+                inventory: r.inventory,
+                certificates,
+            }))
+        })
+    })
+    .await
+}
+
+pub async fn reassign_agent_host_group(
+    pool: &PgPool,
+    ctx: &TenantContext,
+    agent_id: Uuid,
+    host_group_id: Option<Uuid>,
+) -> Result<Option<AgentSummaryRow>> {
+    let org_id = ctx.org_id;
+    let actor_id = ctx.actor_id;
+    let has_group_scope = !ctx.allowed_host_group_ids.is_empty();
+    let allowed_groups = ctx.allowed_host_group_ids.clone();
+
+    with_tenant_tx(pool, ctx, move |tx| {
+        Box::pin(async move {
+            let existing = sqlx::query!(
+                r#"SELECT id, host_group_id FROM agents WHERE org_id = $1 AND id = $2 LIMIT 1"#,
+                org_id,
+                agent_id,
+            )
+            .fetch_optional(&mut **tx)
+            .await?;
+
+            let Some(existing) = existing else {
+                return Ok(None);
+            };
+
+            if has_group_scope
+                && !existing
+                    .host_group_id
+                    .is_some_and(|hg| allowed_groups.contains(&hg))
+            {
+                return Err(DatabaseError::Forbidden(
+                    "agent is outside allowed host group scope".to_string(),
+                ));
+            }
+
+            if let Some(target_hg) = host_group_id {
+                if has_group_scope && !allowed_groups.contains(&target_hg) {
+                    return Err(DatabaseError::Forbidden(
+                        "target host group is outside allowed scope".to_string(),
+                    ));
+                }
+                let hg_exists = sqlx::query_scalar!(
+                    r#"SELECT id FROM host_groups WHERE org_id = $1 AND id = $2 LIMIT 1"#,
+                    org_id,
+                    target_hg,
+                )
+                .fetch_optional(&mut **tx)
+                .await?;
+                if hg_exists.is_none() {
+                    return Err(DatabaseError::NotFound(format!(
+                        "host_group {target_hg} not found"
+                    )));
+                }
+            } else if has_group_scope {
+                return Err(DatabaseError::Forbidden(
+                    "scoped operators cannot unassign agent host group".to_string(),
+                ));
+            }
+
+            let r = sqlx::query!(
+                r#"
+                UPDATE agents
+                SET host_group_id = $3, updated_at = now()
+                WHERE org_id = $1 AND id = $2
+                RETURNING
+                    id, org_id, host_group_id, hostname, kind,
+                    os_name, os_version, kernel_version, arch, agent_version,
+                    capabilities, status, last_seen_at, compliance_score,
+                    vuln_critical_count, vuln_high_count, created_at, updated_at
+                "#,
+                org_id,
+                agent_id,
+                host_group_id,
+            )
+            .fetch_one(&mut **tx)
+            .await?;
+
+            insert_audit_log_tx(
+                tx,
+                &NewAuditLog {
+                    org_id,
+                    actor_type: ActorType::User,
+                    actor_id,
+                    action: "agent.host_group_updated",
+                    resource_type: "agent",
+                    resource_id: &agent_id.to_string(),
+                    outcome: "success",
+                    ip_address: None,
+                    metadata: json_obj([
+                        (
+                            "previous_host_group_id",
+                            existing
+                                .host_group_id
+                                .map(|id| JsonValue::from(id.to_string()))
+                                .unwrap_or(JsonValue::Null),
+                        ),
+                        (
+                            "host_group_id",
+                            host_group_id
+                                .map(|id| JsonValue::from(id.to_string()))
+                                .unwrap_or(JsonValue::Null),
+                        ),
+                    ]),
+                },
+            )
+            .await?;
+
+            Ok(Some(AgentSummaryRow {
+                id: r.id,
+                org_id: r.org_id,
+                host_group_id: r.host_group_id,
+                hostname: r.hostname,
+                kind: r.kind,
+                os_name: r.os_name,
+                os_version: r.os_version,
+                kernel_version: r.kernel_version,
+                arch: r.arch,
+                agent_version: r.agent_version,
+                capabilities: r.capabilities,
+                status: r.status,
+                last_seen_at: r.last_seen_at,
+                compliance_score: r.compliance_score,
+                vuln_critical_count: r.vuln_critical_count,
+                vuln_high_count: r.vuln_high_count,
+                created_at: r.created_at,
+                updated_at: r.updated_at,
+            }))
+        })
+    })
+    .await
+}
+
+pub async fn revoke_agent(
+    pool: &PgPool,
+    ctx: &TenantContext,
+    agent_id: Uuid,
+    reason: &str,
+) -> Result<Option<Option<Uuid>>> {
+    let org_id = ctx.org_id;
+    let actor_id = ctx.actor_id;
+    let reason = reason.to_string();
+    let has_group_scope = !ctx.allowed_host_group_ids.is_empty();
+    let allowed_groups = ctx.allowed_host_group_ids.clone();
+
+    with_tenant_tx(pool, ctx, move |tx| {
+        Box::pin(async move {
+            let existing = sqlx::query!(
+                r#"SELECT id, host_group_id FROM agents WHERE org_id = $1 AND id = $2 LIMIT 1"#,
+                org_id,
+                agent_id,
+            )
+            .fetch_optional(&mut **tx)
+            .await?;
+
+            let Some(existing) = existing else {
+                return Ok(None);
+            };
+
+            if has_group_scope
+                && !existing
+                    .host_group_id
+                    .is_some_and(|hg| allowed_groups.contains(&hg))
+            {
+                return Err(DatabaseError::Forbidden(
+                    "agent is outside allowed host group scope".to_string(),
+                ));
+            }
+
+            sqlx::query!(
+                r#"
+                UPDATE agents
+                SET status = 'revoked', updated_at = now()
+                WHERE org_id = $1 AND id = $2
+                "#,
+                org_id,
+                agent_id,
+            )
+            .execute(&mut **tx)
+            .await?;
+
+            sqlx::query!(
+                r#"
+                UPDATE agent_certificates
+                SET revoked_at = now(), revocation_reason = $3
+                WHERE org_id = $1 AND agent_id = $2 AND revoked_at IS NULL
+                "#,
+                org_id,
+                agent_id,
+                reason,
+            )
+            .execute(&mut **tx)
+            .await?;
+
+            insert_audit_log_tx(
+                tx,
+                &NewAuditLog {
+                    org_id,
+                    actor_type: ActorType::User,
+                    actor_id,
+                    action: "agent.revoked",
+                    resource_type: "agent",
+                    resource_id: &agent_id.to_string(),
+                    outcome: "success",
+                    ip_address: None,
+                    metadata: json_obj([("reason", JsonValue::from(reason.as_str()))]),
+                },
+            )
+            .await?;
+
+            Ok(Some(existing.host_group_id))
         })
     })
     .await

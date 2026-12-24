@@ -1,10 +1,14 @@
+pub mod control_dispatcher;
 pub mod publisher;
 pub mod streams;
 pub mod subjects;
 
+pub use control_dispatcher::{
+    spawn_control_dispatcher, ControlCommand, ControlCommandEnvelope, NatsControlDispatcher,
+};
 pub use publisher::{
-    AgentEventPayload, NatsPublisher, RemediationResultEnvelope, ScanChunkEnvelope,
-    ScanEventPayload,
+    AgentEventPayload, AgentRevokedEventPayload, NatsPublisher, RemediationResultEnvelope,
+    ScanChunkEnvelope, ScanEventPayload,
 };
 pub use streams::provision_streams;
 pub use subjects::{

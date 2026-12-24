@@ -1,0 +1,83 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT\n                    sr.id, sr.scanned_at, sr.agent_id, sr.policy_id,\n                    sr.score, sr.score_delta, sr.passed_count, sr.failed_count,\n                    sr.drift_new_failures, sr.drift_resolved\n                FROM scan_results sr\n                JOIN agents a ON a.org_id = sr.org_id AND a.id = sr.agent_id\n                WHERE sr.org_id = $1\n                  AND sr.engine = 'openscap'\n                  AND ($2::uuid IS NULL OR sr.agent_id = $2)\n                  AND ($3::uuid IS NULL OR sr.policy_id = $3)\n                  AND ($4::timestamptz IS NULL OR sr.scanned_at >= $4)\n                  AND ($5::timestamptz IS NULL OR sr.scanned_at <= $5)\n                  AND (NOT $6::bool OR a.host_group_id = ANY($7))\n                ORDER BY sr.scanned_at DESC\n                LIMIT $8\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "scanned_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 2,
+        "name": "agent_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 3,
+        "name": "policy_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 4,
+        "name": "score",
+        "type_info": "Float4"
+      },
+      {
+        "ordinal": 5,
+        "name": "score_delta",
+        "type_info": "Float4"
+      },
+      {
+        "ordinal": 6,
+        "name": "passed_count",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 7,
+        "name": "failed_count",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 8,
+        "name": "drift_new_failures",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 9,
+        "name": "drift_resolved",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz",
+        "Bool",
+        "UuidArray",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "0debdd558574661633c1cfcca70aa64b3e7eb1348649ac5a999e8c002ee87a94"
+}

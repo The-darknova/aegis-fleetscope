@@ -1,0 +1,131 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT\n                    id, scanned_at, scan_job_id, agent_id, policy_id, engine,\n                    score, previous_score, score_delta, passed_count, failed_count,\n                    critical_count, high_count, medium_count, low_count,\n                    drift_new_failures, drift_resolved, payload_sha256, summary\n                FROM scan_results\n                WHERE org_id = $1 AND scan_job_id = $2\n                ORDER BY scanned_at DESC\n                LIMIT 1\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "scanned_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 2,
+        "name": "scan_job_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 3,
+        "name": "agent_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 4,
+        "name": "policy_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 5,
+        "name": "engine",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "score",
+        "type_info": "Float4"
+      },
+      {
+        "ordinal": 7,
+        "name": "previous_score",
+        "type_info": "Float4"
+      },
+      {
+        "ordinal": 8,
+        "name": "score_delta",
+        "type_info": "Float4"
+      },
+      {
+        "ordinal": 9,
+        "name": "passed_count",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 10,
+        "name": "failed_count",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 11,
+        "name": "critical_count",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 12,
+        "name": "high_count",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 13,
+        "name": "medium_count",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 14,
+        "name": "low_count",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 15,
+        "name": "drift_new_failures",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 16,
+        "name": "drift_resolved",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 17,
+        "name": "payload_sha256",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 18,
+        "name": "summary",
+        "type_info": "Jsonb"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2f65f946d652305f4a54a787914371a4de12d43021489cfe0a00b9773478bc51"
+}

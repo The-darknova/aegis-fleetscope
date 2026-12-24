@@ -1,0 +1,103 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT\n                    vf.id, vf.scan_result_id, vf.scanned_at, vf.agent_id,\n                    vf.vuln_id, vf.finding_kind, vf.target, vf.package_name,\n                    vf.installed_version, vf.fixed_version, vf.severity, vf.title,\n                    vf.drift_state\n                FROM vulnerability_findings vf\n                JOIN agents a ON a.org_id = vf.org_id AND a.id = vf.agent_id\n                WHERE vf.org_id = $1\n                  AND ($2::uuid IS NULL OR vf.agent_id = $2)\n                  AND ($3::uuid IS NULL OR vf.scan_result_id = $3)\n                  AND ($4::text IS NULL OR vf.severity = $4)\n                  AND ($5::text IS NULL OR vf.finding_kind = $5)\n                  AND ($6::text IS NULL OR vf.drift_state = $6)\n                  AND (NOT $7::bool OR a.host_group_id = ANY($8))\n                ORDER BY vf.scanned_at DESC, vf.vuln_id ASC\n                LIMIT $9 OFFSET $10\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "scan_result_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "scanned_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 3,
+        "name": "agent_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 4,
+        "name": "vuln_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "finding_kind",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "target",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "package_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "installed_version",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "fixed_version",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "severity",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 11,
+        "name": "title",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 12,
+        "name": "drift_state",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Bool",
+        "UuidArray",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f64f9e8e7e10a6448ab080e9c2b0284e95a824bb483e93234eba2343f70a2fb9"
+}
