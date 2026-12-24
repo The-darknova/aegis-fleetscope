@@ -3,9 +3,11 @@ use chrono::{Duration, Utc};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::crypto::password::hash_password;
 use crate::error::BackendError;
 
 pub(crate) const DEV_DEFAULT_ENROLL_TOKEN: &str = "aegis-dev-enroll-token";
+pub(crate) const DEV_DEFAULT_OWNER_PASSWORD: &str = "AegisDev!2026";
 
 /// Seeds idempotent local development data (organization, owner user, default host group, dev enrollment token).
 pub async fn run_dev_seed(pool: &PgPool) -> Result<(), BackendError> {
@@ -37,14 +39,23 @@ pub async fn run_dev_seed(pool: &PgPool) -> Result<(), BackendError> {
     .await
     .map_err(aegis_database::DatabaseError::from)?;
 
+    let owner_pw = std::env::var("AEGIS_DEV_OWNER_PASSWORD")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| DEV_DEFAULT_OWNER_PASSWORD.to_string());
+    let owner_hash = hash_password(owner_pw).await?;
+
     let user_id = sqlx::query_scalar!(
         r#"
-        INSERT INTO users (id, email, display_name, auth_provider, is_active)
-        VALUES ($1, 'owner@aegis.local', 'Dev Owner', 'local', true)
-        ON CONFLICT (email) DO UPDATE SET updated_at = now()
+        INSERT INTO users (id, email, display_name, password_hash, auth_provider, is_active)
+        VALUES ($1, 'owner@aegis.local', 'Dev Owner', $2, 'local', true)
+        ON CONFLICT (email) DO UPDATE
+        SET password_hash = COALESCE(users.password_hash, EXCLUDED.password_hash),
+            updated_at = now()
         RETURNING id
         "#,
         default_user_id,
+        owner_hash,
     )
     .fetch_one(pool)
     .await

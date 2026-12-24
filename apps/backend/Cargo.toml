@@ -21,6 +21,8 @@ tokio-rustls = { workspace = true }
 sqlx = { workspace = true }
 async-nats = { workspace = true }
 ed25519-dalek = { workspace = true }
+argon2 = { workspace = true }
+jsonwebtoken = { workspace = true }
 rcgen = { workspace = true }
 x509-parser = { workspace = true }
 rustls-pki-types = { workspace = true }

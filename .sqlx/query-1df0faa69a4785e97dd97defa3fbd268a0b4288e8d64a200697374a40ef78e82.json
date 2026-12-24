@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            org_id AS \"org_id!\",\n            org_slug AS \"org_slug!\",\n            oidc_config\n        FROM aegis_lookup_org_oidc_config($1)\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "org_id!",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "org_slug!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "oidc_config",
+        "type_info": "Jsonb"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "1df0faa69a4785e97dd97defa3fbd268a0b4288e8d64a200697374a40ef78e82"
+}
