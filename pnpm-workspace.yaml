@@ -1,3 +1,5 @@
 packages:
   - "apps/dashboard"
   - "packages/api-client"
+minimumReleaseAgeExclude:
+  - "@hookform/resolvers@7.0.27"
