@@ -163,7 +163,7 @@ impl BackendConfig {
         let oidc_redirect_url = std::env::var("OIDC_REDIRECT_URL")
             .ok()
             .filter(|v| !v.trim().is_empty())
-            .unwrap_or_else(|| "https://127.0.0.1:8443/api/v1/auth/oidc/callback".to_string());
+            .unwrap_or_else(|| "https://127.0.0.1:8443/auth/oidc/callback".to_string());
 
         let cfg = Self {
             env,

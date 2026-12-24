@@ -54,7 +54,7 @@ config:
   pkiMode: internal
   remediationSigningKeyId: "prod-ed25519-v1"
   agentCertTtlDays: "7"
-  oidcRedirectUrl: "https://aegis.example.com/api/v1/auth/oidc/callback"
+  oidcRedirectUrl: "https://aegis.example.com/auth/oidc/callback"
 
 secrets:
   existingSecretName: ""
