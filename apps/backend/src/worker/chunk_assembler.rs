@@ -53,7 +53,7 @@ pub struct ChunkAssembler {
     max_in_flight_jobs: usize,
     max_total_bytes: usize,
     total_in_flight_bytes: usize,
-    in_flight: HashMap<(Uuid, Uuid), InFlightScan>,
+    in_flight: HashMap<(Uuid, Uuid, Uuid), InFlightScan>,
 }
 
 impl Default for ChunkAssembler {
@@ -101,7 +101,7 @@ impl ChunkAssembler {
         self.total_in_flight_bytes
     }
 
-    fn remove_in_flight(&mut self, key: &(Uuid, Uuid)) -> Option<InFlightScan> {
+    fn remove_in_flight(&mut self, key: &(Uuid, Uuid, Uuid)) -> Option<InFlightScan> {
         if let Some(removed) = self.in_flight.remove(key) {
             self.total_in_flight_bytes = self
                 .total_in_flight_bytes
@@ -125,7 +125,7 @@ impl ChunkAssembler {
     }
 
     pub fn push_chunk(&mut self, chunk: &ScanChunkEnvelope) -> AssemblerOutcome {
-        let key = (chunk.org_id, chunk.scan_job_id);
+        let key = (chunk.org_id, chunk.agent_id, chunk.scan_job_id);
 
         if !chunk.error.is_empty() {
             self.remove_in_flight(&key);
@@ -541,5 +541,65 @@ mod tests {
         ));
         assert_eq!(assembler.in_flight_count(), 1);
         assert_eq!(assembler.total_in_flight_bytes(), 8);
+    }
+
+    #[test]
+    fn isolates_in_flight_buffers_per_agent_for_same_scan_job_id() {
+        let mut assembler = ChunkAssembler::default();
+        let org_id = Uuid::new_v4();
+        let legitimate_agent = Uuid::new_v4();
+        let rogue_agent = Uuid::new_v4();
+        let shared_job_id = Uuid::new_v4();
+
+        let legit_full = b"legit-part-0|legit-part-1";
+        let legit_sha = hex::encode(Sha256::digest(legit_full));
+
+        assert_eq!(
+            assembler.push_chunk(&mk_chunk(
+                org_id,
+                legitimate_agent,
+                shared_job_id,
+                0,
+                b"legit-part-0",
+                false,
+                "",
+            )),
+            AssemblerOutcome::Pending
+        );
+
+        // Rogue agent in same org sends failing/colliding chunk for the same scan_job_id
+        let rogue_outcome = assembler.push_chunk(&ScanChunkEnvelope {
+            org_id,
+            agent_id: rogue_agent,
+            scan_job_id: shared_job_id,
+            engine: "openscap".to_string(),
+            seq: 0,
+            data_b64: String::new(),
+            is_final: true,
+            sha256_total: String::new(),
+            error: "rogue error".to_string(),
+            received_at: Utc::now(),
+        });
+        assert!(matches!(rogue_outcome, AssemblerOutcome::Failed { .. }));
+
+        // Legitimate agent's in-flight buffer remains intact and completes cleanly
+        assert_eq!(assembler.in_flight_count(), 1);
+        let legit_outcome = assembler.push_chunk(&mk_chunk(
+            org_id,
+            legitimate_agent,
+            shared_job_id,
+            1,
+            b"|legit-part-1",
+            true,
+            &legit_sha,
+        ));
+        match legit_outcome {
+            AssemblerOutcome::Completed(scan) => {
+                assert_eq!(scan.agent_id, legitimate_agent);
+                assert_eq!(scan.payload, legit_full);
+            }
+            other => panic!("expected Completed, got {other:?}"),
+        }
+        assert_eq!(assembler.in_flight_count(), 0);
     }
 }
