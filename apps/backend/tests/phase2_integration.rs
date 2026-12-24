@@ -760,6 +760,37 @@ async fn phase2_pki_mtls_and_nats_ingestion_suite() {
     .expect("count agent_1 certificates");
     assert_eq!(cert_count, 2, "agent_certificates must record renewed cert");
 
+    // Old cert's not_after must be scheduled for short expiry (<= now() + 65 seconds).
+    let old_serial = parsed_1.serial_hex.clone();
+    let old_not_after: chrono::DateTime<Utc> = with_tenant_tx(&app, &ctx, move |tx| {
+        Box::pin(async move {
+            let ts = sqlx::query_scalar::<_, chrono::DateTime<Utc>>(
+                "SELECT not_after FROM agent_certificates WHERE agent_id = $1 AND serial_hex = $2",
+            )
+            .bind(agent_1_id)
+            .bind(old_serial)
+            .fetch_one(&mut **tx)
+            .await?;
+            Ok::<chrono::DateTime<Utc>, DatabaseError>(ts)
+        })
+    })
+    .await
+    .expect("query old cert not_after");
+    assert!(
+        old_not_after <= Utc::now() + ChronoDuration::seconds(65),
+        "old cert not_after ({old_not_after}) must be <= now + 65s"
+    );
+
+    // Re-using the superseded old cert for RenewCertificate must fail with PermissionDenied.
+    let (superseded_csr, _) = build_csr(false);
+    let superseded_err = client_1
+        .renew_certificate(RenewCertificateRequest {
+            csr_pem: superseded_csr,
+        })
+        .await
+        .expect_err("renewing with superseded cert must fail");
+    assert_eq!(superseded_err.code(), Code::PermissionDenied);
+
     // -------------------------------------------------------------------------
     // 4. Chunked Scan Publishing (> 64 KB) -> NATS AEGIS_SCANS -> Worker SHA-256
     //    + Corrupted checksum rejection + Mismatched Heartbeat agent_id rejection
@@ -840,21 +871,52 @@ async fn phase2_pki_mtls_and_nats_ingestion_suite() {
         failure.reason
     );
 
-    // 4c. Mismatched agent_id in Heartbeat fails with PermissionDenied and writes denied audit_logs row
-    let forged_agent_id = Uuid::new_v4();
+    // 4c. Oversized ScanResultChunk (65_537 bytes > 64 KiB) is rejected with InvalidArgument
     tx_1.send(AgentMessage {
-        payload: Some(AgentPayload::Heartbeat(Heartbeat {
-            agent_id: forged_agent_id.to_string(),
-            uptime_secs: 42,
-            ram_bytes: 2048,
-            cpu_pct: 12.5,
-            active_jobs: 1,
+        payload: Some(AgentPayload::ScanChunk(ScanResultChunk {
+            scan_job_id: Uuid::new_v4().to_string(),
+            engine: "openscap".to_string(),
+            seq: 0,
+            data: vec![0x42; 65_537],
+            is_final: true,
+            sha256_total: "a".repeat(64),
+            error: String::new(),
         })),
     })
     .await
-    .expect("send forged heartbeat");
+    .expect("send oversized scan chunk");
 
-    let mismatch_item = tokio::time::timeout(Duration::from_secs(5), resp_1.next())
+    let oversized_item = tokio::time::timeout(Duration::from_secs(5), resp_1.next())
+        .await
+        .expect("oversized chunk response timeout")
+        .expect("stream item");
+    let oversized_err = oversized_item.expect_err("oversized ScanResultChunk must be rejected");
+    assert_eq!(oversized_err.code(), Code::InvalidArgument);
+    drop(tx_1);
+
+    // 4d. Mismatched agent_id in Heartbeat fails with PermissionDenied and writes denied audit_logs row
+    let (tx_1b, rx_1b) = mpsc::channel::<AgentMessage>(8);
+    let mut resp_1b = client_1_renewed
+        .control_stream(ReceiverStream::new(rx_1b))
+        .await
+        .expect("reopen ControlStream with renewed cert")
+        .into_inner();
+
+    let forged_agent_id = Uuid::new_v4();
+    tx_1b
+        .send(AgentMessage {
+            payload: Some(AgentPayload::Heartbeat(Heartbeat {
+                agent_id: forged_agent_id.to_string(),
+                uptime_secs: 42,
+                ram_bytes: 2048,
+                cpu_pct: 12.5,
+                active_jobs: 1,
+            })),
+        })
+        .await
+        .expect("send forged heartbeat");
+
+    let mismatch_item = tokio::time::timeout(Duration::from_secs(5), resp_1b.next())
         .await
         .expect("mismatch response timeout")
         .expect("stream item");
@@ -882,7 +944,7 @@ async fn phase2_pki_mtls_and_nats_ingestion_suite() {
         "identity mismatch must write denied audit_logs row"
     );
 
-    drop(tx_1);
+    drop(tx_1b);
     let _ = shutdown_tx.send(true);
     rev_handle.abort();
     let _ = grpc_handle.await;
