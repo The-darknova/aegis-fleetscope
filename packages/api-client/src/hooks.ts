@@ -89,14 +89,14 @@ export function useLogoutMutation(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...options,
     mutationFn: async (body: Schemas["LogoutRequest"]) => {
       unwrapApiResult(await client.POST("/api/v1/auth/logout", { body }));
     },
-    onSuccess: (...args) => {
+    onSuccess: async (...args) => {
       queryClient.clear();
-      options?.onSuccess?.(...args);
+      await options?.onSuccess?.(...args);
     },
-    ...options,
   });
 }
 
@@ -161,13 +161,13 @@ export function useUpdateOrgMutation(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...options,
     mutationFn: async (body: Schemas["UpdateOrganizationRequest"]) =>
       unwrapApiResult(await client.PATCH("/api/v1/orgs/current", { body })),
-    onSuccess: (...args) => {
-      void queryClient.invalidateQueries({ queryKey: aegisQueryKeys.orgCurrent });
-      options?.onSuccess?.(...args);
+    onSuccess: async (...args) => {
+      await queryClient.invalidateQueries({ queryKey: aegisQueryKeys.orgCurrent });
+      await options?.onSuccess?.(...args);
     },
-    ...options,
   });
 }
 
@@ -192,13 +192,13 @@ export function useInviteMemberMutation(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...options,
     mutationFn: async (body: Schemas["InviteMemberRequest"]) =>
       unwrapApiResult(await client.POST("/api/v1/orgs/members", { body })),
-    onSuccess: (...args) => {
-      void queryClient.invalidateQueries({ queryKey: aegisQueryKeys.orgMembers });
-      options?.onSuccess?.(...args);
+    onSuccess: async (...args) => {
+      await queryClient.invalidateQueries({ queryKey: aegisQueryKeys.orgMembers });
+      await options?.onSuccess?.(...args);
     },
-    ...options,
   });
 }
 
@@ -212,6 +212,7 @@ export function useUpdateMemberMutation(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...options,
     mutationFn: async ({ id, body }) =>
       unwrapApiResult(
         await client.PATCH("/api/v1/orgs/members/{id}", {
@@ -219,11 +220,10 @@ export function useUpdateMemberMutation(
           body,
         }),
       ),
-    onSuccess: (...args) => {
-      void queryClient.invalidateQueries({ queryKey: aegisQueryKeys.orgMembers });
-      options?.onSuccess?.(...args);
+    onSuccess: async (...args) => {
+      await queryClient.invalidateQueries({ queryKey: aegisQueryKeys.orgMembers });
+      await options?.onSuccess?.(...args);
     },
-    ...options,
   });
 }
 
@@ -248,13 +248,13 @@ export function useCreateHostGroupMutation(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...options,
     mutationFn: async (body: Schemas["CreateHostGroupRequest"]) =>
       unwrapApiResult(await client.POST("/api/v1/host-groups", { body })),
-    onSuccess: (...args) => {
-      void queryClient.invalidateQueries({ queryKey: aegisQueryKeys.hostGroups });
-      options?.onSuccess?.(...args);
+    onSuccess: async (...args) => {
+      await queryClient.invalidateQueries({ queryKey: aegisQueryKeys.hostGroups });
+      await options?.onSuccess?.(...args);
     },
-    ...options,
   });
 }
 
@@ -264,16 +264,16 @@ export function useDeleteHostGroupMutation(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...options,
     mutationFn: async (id: string) => {
       unwrapApiResult(
         await client.DELETE("/api/v1/host-groups/{id}", { params: { path: { id } } }),
       );
     },
-    onSuccess: (...args) => {
-      void queryClient.invalidateQueries({ queryKey: aegisQueryKeys.hostGroups });
-      options?.onSuccess?.(...args);
+    onSuccess: async (...args) => {
+      await queryClient.invalidateQueries({ queryKey: aegisQueryKeys.hostGroups });
+      await options?.onSuccess?.(...args);
     },
-    ...options,
   });
 }
 
@@ -298,13 +298,13 @@ export function useCreateEnrollmentTokenMutation(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...options,
     mutationFn: async (body: Schemas["CreateEnrollmentTokenRequest"]) =>
       unwrapApiResult(await client.POST("/api/v1/enrollment-tokens", { body })),
-    onSuccess: (...args) => {
-      void queryClient.invalidateQueries({ queryKey: aegisQueryKeys.enrollmentTokens });
-      options?.onSuccess?.(...args);
+    onSuccess: async (...args) => {
+      await queryClient.invalidateQueries({ queryKey: aegisQueryKeys.enrollmentTokens });
+      await options?.onSuccess?.(...args);
     },
-    ...options,
   });
 }
 
@@ -314,6 +314,7 @@ export function useRevokeEnrollmentTokenMutation(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...options,
     mutationFn: async (id: string) => {
       unwrapApiResult(
         await client.DELETE("/api/v1/enrollment-tokens/{id}", {
@@ -321,11 +322,10 @@ export function useRevokeEnrollmentTokenMutation(
         }),
       );
     },
-    onSuccess: (...args) => {
-      void queryClient.invalidateQueries({ queryKey: aegisQueryKeys.enrollmentTokens });
-      options?.onSuccess?.(...args);
+    onSuccess: async (...args) => {
+      await queryClient.invalidateQueries({ queryKey: aegisQueryKeys.enrollmentTokens });
+      await options?.onSuccess?.(...args);
     },
-    ...options,
   });
 }
 
@@ -368,6 +368,7 @@ export function useReassignAgentHostGroupMutation(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...options,
     mutationFn: async ({ id, body }) =>
       unwrapApiResult(
         await client.PATCH("/api/v1/agents/{id}", {
@@ -375,11 +376,10 @@ export function useReassignAgentHostGroupMutation(
           body,
         }),
       ),
-    onSuccess: (...args) => {
-      void queryClient.invalidateQueries({ queryKey: ["aegis", "agents"] });
-      options?.onSuccess?.(...args);
+    onSuccess: async (...args) => {
+      await queryClient.invalidateQueries({ queryKey: ["aegis", "agents"] });
+      await options?.onSuccess?.(...args);
     },
-    ...options,
   });
 }
 
@@ -393,6 +393,7 @@ export function useRevokeAgentMutation(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...options,
     mutationFn: async ({ id, body }) => {
       unwrapApiResult(
         await client.POST("/api/v1/agents/{id}/revoke", {
@@ -401,11 +402,10 @@ export function useRevokeAgentMutation(
         }),
       );
     },
-    onSuccess: (...args) => {
-      void queryClient.invalidateQueries({ queryKey: ["aegis", "agents"] });
-      options?.onSuccess?.(...args);
+    onSuccess: async (...args) => {
+      await queryClient.invalidateQueries({ queryKey: ["aegis", "agents"] });
+      await options?.onSuccess?.(...args);
     },
-    ...options,
   });
 }
 
@@ -426,13 +426,13 @@ export function useCreatePolicyMutation(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...options,
     mutationFn: async (body: Schemas["CreatePolicyRequest"]) =>
       unwrapApiResult(await client.POST("/api/v1/policies", { body })),
-    onSuccess: (...args) => {
-      void queryClient.invalidateQueries({ queryKey: aegisQueryKeys.policies });
-      options?.onSuccess?.(...args);
+    onSuccess: async (...args) => {
+      await queryClient.invalidateQueries({ queryKey: aegisQueryKeys.policies });
+      await options?.onSuccess?.(...args);
     },
-    ...options,
   });
 }
 
@@ -446,6 +446,7 @@ export function useUpdatePolicyMutation(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...options,
     mutationFn: async ({ id, body }) =>
       unwrapApiResult(
         await client.PATCH("/api/v1/policies/{id}", {
@@ -453,11 +454,10 @@ export function useUpdatePolicyMutation(
           body,
         }),
       ),
-    onSuccess: (...args) => {
-      void queryClient.invalidateQueries({ queryKey: aegisQueryKeys.policies });
-      options?.onSuccess?.(...args);
+    onSuccess: async (...args) => {
+      await queryClient.invalidateQueries({ queryKey: aegisQueryKeys.policies });
+      await options?.onSuccess?.(...args);
     },
-    ...options,
   });
 }
 
@@ -467,6 +467,7 @@ export function useDeletePolicyMutation(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...options,
     mutationFn: async (id: string) => {
       unwrapApiResult(
         await client.DELETE("/api/v1/policies/{id}", {
@@ -474,11 +475,10 @@ export function useDeletePolicyMutation(
         }),
       );
     },
-    onSuccess: (...args) => {
-      void queryClient.invalidateQueries({ queryKey: aegisQueryKeys.policies });
-      options?.onSuccess?.(...args);
+    onSuccess: async (...args) => {
+      await queryClient.invalidateQueries({ queryKey: aegisQueryKeys.policies });
+      await options?.onSuccess?.(...args);
     },
-    ...options,
   });
 }
 
@@ -515,13 +515,13 @@ export function useCreateScanMutation(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...options,
     mutationFn: async (body: Schemas["CreateScanRequest"]) =>
       unwrapApiResult(await client.POST("/api/v1/scans", { body })),
-    onSuccess: (...args) => {
-      void queryClient.invalidateQueries({ queryKey: ["aegis", "scans"] });
-      options?.onSuccess?.(...args);
+    onSuccess: async (...args) => {
+      await queryClient.invalidateQueries({ queryKey: ["aegis", "scans"] });
+      await options?.onSuccess?.(...args);
     },
-    ...options,
   });
 }
 
@@ -612,13 +612,13 @@ export function useCreateRemediationMutation(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...options,
     mutationFn: async (body: Schemas["CreateRemediationRequest"]) =>
       unwrapApiResult(await client.POST("/api/v1/remediations", { body })),
-    onSuccess: (...args) => {
-      void queryClient.invalidateQueries({ queryKey: ["aegis", "remediations"] });
-      options?.onSuccess?.(...args);
+    onSuccess: async (...args) => {
+      await queryClient.invalidateQueries({ queryKey: ["aegis", "remediations"] });
+      await options?.onSuccess?.(...args);
     },
-    ...options,
   });
 }
 
@@ -632,6 +632,7 @@ export function useApproveRemediationMutation(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...options,
     mutationFn: async ({ id, body }) =>
       unwrapApiResult(
         await client.POST("/api/v1/remediations/{id}/approve", {
@@ -639,11 +640,10 @@ export function useApproveRemediationMutation(
           ...(body ? { body } : {}),
         }),
       ),
-    onSuccess: (...args) => {
-      void queryClient.invalidateQueries({ queryKey: ["aegis", "remediations"] });
-      options?.onSuccess?.(...args);
+    onSuccess: async (...args) => {
+      await queryClient.invalidateQueries({ queryKey: ["aegis", "remediations"] });
+      await options?.onSuccess?.(...args);
     },
-    ...options,
   });
 }
 
@@ -657,6 +657,7 @@ export function useRejectRemediationMutation(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...options,
     mutationFn: async ({ id, body }) =>
       unwrapApiResult(
         await client.POST("/api/v1/remediations/{id}/reject", {
@@ -664,10 +665,9 @@ export function useRejectRemediationMutation(
           body,
         }),
       ),
-    onSuccess: (...args) => {
-      void queryClient.invalidateQueries({ queryKey: ["aegis", "remediations"] });
-      options?.onSuccess?.(...args);
+    onSuccess: async (...args) => {
+      await queryClient.invalidateQueries({ queryKey: ["aegis", "remediations"] });
+      await options?.onSuccess?.(...args);
     },
-    ...options,
   });
 }
