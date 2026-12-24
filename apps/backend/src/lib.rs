@@ -1,5 +1,6 @@
 //! Aegis FleetScope v3.0 control-plane backend library.
 
 pub mod config;
+pub mod crypto;
 pub mod error;
 pub mod pki;

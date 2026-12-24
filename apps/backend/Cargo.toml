@@ -10,6 +10,7 @@ aegis-database = { workspace = true }
 tokio = { workspace = true }
 async-trait = { workspace = true }
 tonic = { workspace = true }
+ed25519-dalek = { workspace = true }
 rcgen = { workspace = true }
 x509-parser = { workspace = true }
 rustls-pki-types = { workspace = true }
