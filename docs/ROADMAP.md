@@ -69,13 +69,13 @@
 
 ## Phase 5: Hybrid Auth, RBAC, REST API, SSE & OpenAPI Codegen
 **Goal**: Complete authenticated Axum REST + SSE API and automated OpenAPI -> TypeScript client pipeline.
-- [ ] Implement local auth (Argon2id, EdDSA 15m JWT, rotating hashed refresh tokens with family reuse detection)
-- [ ] Implement OIDC PKCE flow (`openidconnect` crate) with org role claim mapping
-- [ ] Implement Axum typed extractors: `AuthSession`, `TenantContext`, `RequireRole<R>`, host-group scope checks
-- [ ] Implement all REST routes documented in `docs/CONTRACTS.md` with `validator::Validate` and `#[utoipa::path]`
-- [ ] Implement `/api/v1/events/stream` SSE endpoint backed by org-scoped NATS `AEGIS_EVENTS`
-- [ ] Implement `export-openapi` backend subcommand and wire `make codegen` to generate `packages/openapi/openapi.json` and `packages/api-client`
-- [ ] Add GitHub Actions CI workflow enforcing lint, tests, SQLx offline check, and OpenAPI/TS client drift check
+- [x] Implement local auth (Argon2id, EdDSA 15m JWT, rotating hashed refresh tokens with family reuse detection)
+- [x] Implement OIDC PKCE flow (`openidconnect` crate) with org role claim mapping
+- [x] Implement Axum typed extractors: `AuthSession`, `TenantContext`, `RequireRole<R>`, host-group scope checks
+- [x] Implement all REST routes documented in `docs/CONTRACTS.md` with `validator::Validate` and `#[utoipa::path]`
+- [x] Implement `/api/v1/events/stream` SSE endpoint backed by org-scoped NATS `AEGIS_EVENTS`
+- [x] Implement `export-openapi` backend subcommand and wire `make codegen` to generate `packages/openapi/openapi.json` and `packages/api-client`
+- [x] Add GitHub Actions CI workflow enforcing lint, tests, SQLx offline check, and OpenAPI/TS client drift check
 
 **Exit Gate**: `make codegen && git diff --exit-code packages/openapi packages/api-client` passes; auth, RBAC, host-group scope, and SSE tenant-isolation tests pass.
 
