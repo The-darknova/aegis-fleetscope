@@ -1,67 +1,45 @@
-# General
-.DS_Store
-*.swp
-*.swo
-*~
-.idea/
-.vscode/
-
-# Build and Temp folders
-tmp/
-*.log
-
-# ----------------------------------------------------------------------
-# Agent (Go)
-# ----------------------------------------------------------------------
-/agent/bin/
-/agent/build/
-/agent/coverage.out
-/agent/*.test
-/agent/*.exe
-/agent/agent
-
-# ----------------------------------------------------------------------
-# Server (Python FastAPI)
-# ----------------------------------------------------------------------
-/server/__pycache__/
-/server/**/*.pyc
-/server/.venv/
-/server/venv/
-/server/.env
-/server/.pytest_cache/
-/server/.coverage
-/server/htmlcov/
-/server/alembic.ini
-/server/*.egg-info/
-
-# ----------------------------------------------------------------------
-# Dashboard (Node/React/Vite)
-# ----------------------------------------------------------------------
-/dashboard/node_modules/
-/dashboard/dist/
-/dashboard/build/
-/dashboard/.env
-/dashboard/.env.local
-/dashboard/.env.development.local
-/dashboard/.env.test.local
-/dashboard/.env.production.local
-/dashboard/npm-debug.log*
-/dashboard/yarn-debug.log*
-/dashboard/yarn-error.log*
-
-# ----------------------------------------------------------------------
-# Deploy & Secrets
-# ----------------------------------------------------------------------
-/deploy/.env
-/deploy/data/
-/deploy/db/
+# Environments & Secrets
+.env
+.env.*
+!.env.example
 *.pem
 *.key
 *.crt
-*.egg-info/
+*.csr
+*.p12
+*.pfx
+deploy/certs/dev/
+deploy/certs/local/
 
-# Project Planning
-future_production_plan.md
-AGENT_ARCHITECTURE.md
-DASHBOARD_ARCHITECTURE.md
-SERVER_ARCHITECTURE.md
+# Rust
+target/
+**/*.rs.bk
+
+# Node / pnpm / Next.js
+node_modules/
+.pnpm-store/
+.next/
+out/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Logs & Temp
+*.log
+tmp/
+.cache/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Agent / Worktree Artifacts
+.worktrees/
+playwright-report/
+test-results/
