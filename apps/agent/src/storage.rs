@@ -97,7 +97,7 @@ impl AgentStorage {
     }
 
     pub fn nonces_path(&self) -> PathBuf {
-        self.state_dir.join("executed_nonces.json")
+        self.state_dir.join("nonces.json")
     }
 
     pub fn ensure_state_dir(&self) -> Result<(), StorageError> {
