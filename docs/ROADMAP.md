@@ -13,17 +13,17 @@
 
 ---
 
-## Phase 1: Monorepo, Local Dev Harness, Database & Protobuf
+## Phase 1: Monorepo, Local Dev Harness, Database & Protobuf (COMPLETE)
 **Goal**: Empty compiling Cargo workspace + `pnpm` workspace + 1-command local infra + migrations + Protobuf crate.
-- [ ] Initialize Cargo workspace (`Cargo.toml`, `rust-toolchain.toml`) with members: `packages/shared-proto`, `packages/database`, `apps/backend`, `apps/agent`
-- [ ] Initialize `pnpm-workspace.yaml` and root `package.json` (no Nx/Lerna)
-- [ ] Create `deploy/scripts/gen-dev-certs.sh` generating dev Root CA, server cert, agent test cert, Ed25519 JWT/remediation keys under `deploy/certs/dev/`
-- [ ] Create `deploy/compose/docker-compose.yml` + `.env.example` (PostgreSQL 16 + TimescaleDB, NATS JetStream, optional `edge` profile with Nginx TLS 1.3)
-- [ ] Wire `Makefile` targets: `certs-dev`, `dev-up`, `dev-down`, `migrate`
-- [ ] Implement `packages/database` migrations matching `docs/DATA_MODEL.md` (roles `aegis_migrator`/`aegis_app`, all tables, forced RLS policies, TimescaleDB hypertable + compression policy, append-only `audit_logs` grants)
-- [ ] Implement `packages/database::with_tenant_tx` helper and `TenantContext` type
-- [ ] Implement `packages/shared-proto/proto/aegis/v1/agent.proto` and `build.rs` using `tonic-build`
-- [ ] Add `testcontainers-rs` RLS isolation test proving Org A cannot access Org B rows on any tenant-scoped table
+- [x] Initialize Cargo workspace (`Cargo.toml`, `rust-toolchain.toml`) with members: `packages/shared-proto`, `packages/database`, `apps/backend`, `apps/agent`
+- [x] Initialize `pnpm-workspace.yaml` and root `package.json` (no Nx/Lerna)
+- [x] Create `deploy/scripts/gen-dev-certs.sh` generating dev Root CA, server cert, agent test cert, Ed25519 JWT/remediation keys under `deploy/certs/dev/`
+- [x] Create `deploy/compose/docker-compose.yml` + `.env.example` (PostgreSQL 16 + TimescaleDB, NATS JetStream, optional `edge` profile with Nginx TLS 1.3)
+- [x] Wire `Makefile` targets: `certs-dev`, `dev-up`, `dev-down`, `migrate`
+- [x] Implement `packages/database` migrations matching `docs/DATA_MODEL.md` (roles `aegis_migrator`/`aegis_app`, all tables, forced RLS policies, TimescaleDB hypertable + compression policy, append-only `audit_logs` grants)
+- [x] Implement `packages/database::with_tenant_tx` helper and `TenantContext` type
+- [x] Implement `packages/shared-proto/proto/aegis/v1/agent.proto` and `build.rs` using `tonic-build`
+- [x] Add `testcontainers-rs` RLS isolation test proving Org A cannot access Org B rows on any tenant-scoped table
 
 **Exit Gate**: `make dev-up && make migrate && make check` succeeds; RLS isolation test passes against real PostgreSQL + TimescaleDB.
 
