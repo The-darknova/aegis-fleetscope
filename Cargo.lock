@@ -47,6 +47,7 @@ dependencies = [
 name = "aegis-backend"
 version = "0.1.0"
 dependencies = [
+ "aegis-agent",
  "aegis-database",
  "aegis-proto",
  "anyhow",
@@ -70,6 +71,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sqlx",
+ "tempfile",
  "testcontainers",
  "testcontainers-modules",
  "thiserror 2.0.24",

@@ -1,8 +1,12 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use aegis_agent::config::AgentConfig;
+use aegis_agent::scanners::execute_and_stream_scan;
 use aegis_backend::crypto::remediation_signer::RemediationSigner;
 use aegis_backend::grpc::auth_interceptor::spawn_revocation_listener;
 use aegis_backend::grpc::tls::build_mtls_server_config;
@@ -16,7 +20,9 @@ use aegis_database::{
 };
 use aegis_proto::aegis::v1::agent_message::Payload as AgentPayload;
 use aegis_proto::aegis::v1::agent_service_client::AgentServiceClient;
-use aegis_proto::aegis::v1::{AgentMessage, EnrollRequest, HostMetadata, ScanResultChunk};
+use aegis_proto::aegis::v1::{
+    AgentMessage, EnrollRequest, HostMetadata, ScanCommand, ScanResultChunk,
+};
 use async_nats::jetstream;
 use chrono::{Duration as ChronoDuration, Utc};
 use ed25519_dalek::pkcs8::EncodePrivateKey;
@@ -412,6 +418,8 @@ async fn phase4_chunked_scan_ingestion_and_drift_scoring_suite() {
     let host_group_id = Uuid::new_v4();
     let openscap_policy_id = Uuid::new_v4();
     let trivy_policy_id = Uuid::new_v4();
+    let real_oscap_policy_id = Uuid::new_v4();
+    let real_trivy_policy_id = Uuid::new_v4();
 
     sqlx::query(
         "INSERT INTO organizations (id, slug, name) VALUES ($1, 'phase4-org', 'Phase 4 Org')",
@@ -431,10 +439,13 @@ async fn phase4_chunked_scan_ingestion_and_drift_scoring_suite() {
 
     let ctx = TenantContext::for_user(org_id, user_id, OrgRole::Owner, vec![]);
     let raw_token = "phase4-enroll-token";
+    let raw_token_b = "phase4-enroll-token-b";
     let token_hash = Sha256::digest(raw_token.as_bytes()).to_vec();
+    let token_hash_b = Sha256::digest(raw_token_b.as_bytes()).to_vec();
 
     with_tenant_tx(&app, &ctx, move |tx| {
         let token_hash = token_hash.clone();
+        let token_hash_b = token_hash_b.clone();
         Box::pin(async move {
             sqlx::query("INSERT INTO host_groups (id, org_id, name) VALUES ($1, $2, 'prod-p4')")
                 .bind(host_group_id)
@@ -444,24 +455,30 @@ async fn phase4_chunked_scan_ingestion_and_drift_scoring_suite() {
 
             sqlx::query(
                 "INSERT INTO enrollment_tokens (org_id, host_group_id, label, token_hash, max_uses, expires_at, created_by)
-                 VALUES ($1, $2, 'p4-tok', $3, 1, $4, $5)",
+                 VALUES ($1, $2, 'p4-tok', $3, 1, $4, $5),
+                        ($1, $2, 'p4-tok-b', $6, 1, $4, $5)",
             )
             .bind(org_id)
             .bind(host_group_id)
             .bind(token_hash)
             .bind(Utc::now() + ChronoDuration::hours(1))
             .bind(user_id)
+            .bind(token_hash_b)
             .execute(&mut **tx)
             .await?;
 
             sqlx::query(
                 "INSERT INTO policies (id, org_id, name, engine, target_type, profile_id, content_ref)
                  VALUES ($1, $2, 'cis-l1', 'openscap', 'host', 'cis', '/scap/cis.xml'),
-                        ($3, $2, 'trivy-fs', 'trivy', 'filesystem', 'default', '/srv')",
+                        ($3, $2, 'trivy-fs', 'trivy', 'filesystem', 'default', '/srv'),
+                        ($4, $2, 'real-oscap', 'openscap', 'host', 'xccdf_org.aegis_profile_baseline', '/tmp/oscap.xml'),
+                        ($5, $2, 'real-trivy', 'trivy', 'filesystem', 'default', '/tmp/trivy')",
             )
             .bind(openscap_policy_id)
             .bind(org_id)
             .bind(trivy_policy_id)
+            .bind(real_oscap_policy_id)
+            .bind(real_trivy_policy_id)
             .execute(&mut **tx)
             .await?;
 
@@ -973,10 +990,414 @@ async fn phase4_chunked_scan_ingestion_and_drift_scoring_suite() {
         "failed Trivy job must record error_message"
     );
 
+    // -------------------------------------------------------------------------
+    // 4. Cross-Agent scan_job_id & Engine Spoofing Negative Test
+    // -------------------------------------------------------------------------
+    let key_pair_b = KeyPair::generate().unwrap();
+    let csr_b = CertificateParams::default()
+        .serialize_request(&key_pair_b)
+        .unwrap();
+    let enroll_b = enroll_client
+        .enroll(EnrollRequest {
+            enrollment_token: raw_token_b.to_string(),
+            csr_pem: csr_b.pem().unwrap().into_bytes(),
+            host: Some(HostMetadata {
+                hostname: "p4-agent-b.internal".to_string(),
+                kind: "linux_host".to_string(),
+                os_name: "ubuntu".to_string(),
+                os_version: "24.04".to_string(),
+                kernel_version: "6.8.0".to_string(),
+                arch: "x86_64".to_string(),
+                agent_version: "0.1.0".to_string(),
+                capabilities: vec!["oscap".to_string(), "trivy".to_string()],
+            }),
+        })
+        .await
+        .expect("Enroll agent B")
+        .into_inner();
+    let key_pem_b = key_pair_b.serialize_pem();
+    let mtls_ch_b = connect_grpc_channel(
+        grpc_addr,
+        &pki.ca_cert_pem,
+        Some((&enroll_b.client_cert_pem, key_pem_b.as_bytes())),
+    )
+    .await;
+    let mut agent_client_b = AgentServiceClient::new(mtls_ch_b);
+    let (tx_b, rx_b) = mpsc::channel::<AgentMessage>(16);
+    let _inbound_b = agent_client_b
+        .control_stream(ReceiverStream::new(rx_b))
+        .await
+        .expect("ControlStream B")
+        .into_inner();
+
+    let protected_job_for_a =
+        create_scan_job(&app, &ctx, org_id, agent_id, openscap_policy_id, "openscap").await;
+
+    let wait_mismatch_audits = |expected: i64| {
+        let app = app.clone();
+        let ctx = ctx.clone();
+        async move {
+            let mut count = 0i64;
+            for _ in 0..40 {
+                let res_id_str = protected_job_for_a.to_string();
+                count = with_tenant_tx(&app, &ctx, move |tx| {
+                    Box::pin(async move {
+                        let c = sqlx::query_scalar::<_, i64>(
+                            "SELECT COUNT(*) FROM audit_logs
+                             WHERE action = 'agent.scan_job_mismatch'
+                               AND resource_id = $1
+                               AND outcome = 'denied'",
+                        )
+                        .bind(res_id_str)
+                        .fetch_one(&mut **tx)
+                        .await?;
+                        Ok::<i64, DatabaseError>(c)
+                    })
+                })
+                .await
+                .expect("poll scan_job_mismatch audit logs");
+                if count >= expected {
+                    return count;
+                }
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+            count
+        }
+    };
+
+    // 4a. Agent B sends valid payload claiming Agent A's scan_job_id
+    send_chunked_scan(&tx_b, protected_job_for_a, "openscap", &arf_1).await;
+    assert_eq!(
+        wait_mismatch_audits(1).await,
+        1,
+        "expected denied audit entry for Agent B valid payload spoof"
+    );
+
+    // 4b. Agent B sends error-flagged chunk claiming Agent A's scan_job_id
+    tx_b.send(AgentMessage {
+        payload: Some(AgentPayload::ScanChunk(ScanResultChunk {
+            scan_job_id: protected_job_for_a.to_string(),
+            engine: "openscap".to_string(),
+            seq: 0,
+            data: Vec::new(),
+            is_final: true,
+            sha256_total: String::new(),
+            error: "forged error by agent B".to_string(),
+        })),
+    })
+    .await
+    .expect("send forged error chunk from agent B");
+    assert_eq!(
+        wait_mismatch_audits(2).await,
+        2,
+        "expected denied audit entry for Agent B forged error chunk"
+    );
+
+    // 4c. Agent A sends mismatched engine ("trivy") for its own OpenSCAP scan_job_id
+    send_chunked_scan(&tx, protected_job_for_a, "trivy", &trivy_1).await;
+    assert_eq!(
+        wait_mismatch_audits(3).await,
+        3,
+        "expected 3 denied agent.scan_job_mismatch audit entries"
+    );
+
+    let (prot_status, prot_err): (String, Option<String>) = with_tenant_tx(&app, &ctx, move |tx| {
+        Box::pin(async move {
+            let r = sqlx::query_as("SELECT status, error_message FROM scan_jobs WHERE id = $1")
+                .bind(protected_job_for_a)
+                .fetch_one(&mut **tx)
+                .await?;
+            Ok::<_, DatabaseError>(r)
+        })
+    })
+    .await
+    .expect("query protected job");
+    assert_eq!(prot_status, "queued");
+    assert!(prot_err.is_none());
+
+    let prot_results_count: i64 = with_tenant_tx(&app, &ctx, move |tx| {
+        Box::pin(async move {
+            let c = sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM scan_results WHERE scan_job_id = $1",
+            )
+            .bind(protected_job_for_a)
+            .fetch_one(&mut **tx)
+            .await?;
+            Ok::<i64, DatabaseError>(c)
+        })
+    })
+    .await
+    .expect("count scan_results for protected job");
+    assert_eq!(prot_results_count, 0);
+
+    // -------------------------------------------------------------------------
+    // 5. Non-empty chunk.error Failure Path
+    // -------------------------------------------------------------------------
+    let err_chunk_job =
+        create_scan_job(&app, &ctx, org_id, agent_id, openscap_policy_id, "openscap").await;
+    tx.send(AgentMessage {
+        payload: Some(AgentPayload::ScanChunk(ScanResultChunk {
+            scan_job_id: err_chunk_job.to_string(),
+            engine: "openscap".to_string(),
+            seq: 0,
+            data: Vec::new(),
+            is_final: true,
+            sha256_total: String::new(),
+            error: "oscap exited with status 1".to_string(),
+        })),
+    })
+    .await
+    .expect("send error chunk");
+
+    let (err_job_status, err_job_msg) = wait_for_scan_job_terminal(&app, &ctx, err_chunk_job).await;
+    assert_eq!(err_job_status, "failed");
+    assert_eq!(err_job_msg.as_deref(), Some("oscap exited with status 1"));
+
+    // -------------------------------------------------------------------------
+    // 6. Real Containerized oscap + trivy -> OpenScapRunner/TrivyRunner ->
+    //    execute_and_stream_scan -> ControlStream -> NATS -> TimescaleDB E2E
+    // -------------------------------------------------------------------------
+    let tmp = tempfile::tempdir().expect("tempdir for real scanner wrappers");
+    let tmp_path = tmp.path();
+    let scap_dir = tmp_path.join("scap");
+    let trivy_target_dir = tmp_path.join("trivy-target");
+    let state_dir = tmp_path.join("agent-state");
+    std::fs::create_dir_all(&scap_dir).unwrap();
+    std::fs::create_dir_all(&trivy_target_dir).unwrap();
+    std::fs::create_dir_all(&state_dir).unwrap();
+
+    let xccdf_path = scap_dir.join("min.xccdf.xml");
+    let oval_path = scap_dir.join("min.oval.xml");
+    let xccdf_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Benchmark xmlns="http://checklists.nist.gov/xccdf/1.2" id="xccdf_org.aegis_benchmark_test">
+  <status date="2026-12-24">draft</status>
+  <title>Aegis Minimal Benchmark</title>
+  <version>1.0</version>
+  <Profile id="xccdf_org.aegis_profile_baseline">
+    <title>Baseline</title>
+    <select idref="xccdf_org.aegis_rule_etc_passwd_exists" selected="true"/>
+    <select idref="xccdf_org.aegis_rule_missing_file" selected="true"/>
+  </Profile>
+  <Rule id="xccdf_org.aegis_rule_etc_passwd_exists" selected="true" severity="medium">
+    <title>Verify /etc/passwd exists</title>
+    <check system="http://oval.mitre.org/XMLSchema/oval-definitions-5">
+      <check-content-ref href="min.oval.xml" name="oval:aegis:def:1"/>
+    </check>
+  </Rule>
+  <Rule id="xccdf_org.aegis_rule_missing_file" selected="true" severity="high">
+    <title>Verify /nonexistent-aegis-check exists</title>
+    <check system="http://oval.mitre.org/XMLSchema/oval-definitions-5">
+      <check-content-ref href="min.oval.xml" name="oval:aegis:def:2"/>
+    </check>
+  </Rule>
+</Benchmark>"#;
+    let oval_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<oval_definitions xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5"
+                  xmlns:unix="http://oval.mitre.org/XMLSchema/oval-definitions-5#unix"
+                  xmlns:oval="http://oval.mitre.org/XMLSchema/oval-common-5">
+  <generator>
+    <oval:product_name>Aegis</oval:product_name>
+    <oval:schema_version>5.11</oval:schema_version>
+    <oval:timestamp>2026-12-24T04:00:00Z</oval:timestamp>
+  </generator>
+  <definitions>
+    <definition id="oval:aegis:def:1" version="1" class="compliance">
+      <metadata><title>/etc/passwd exists</title><description>/etc/passwd</description></metadata>
+      <criteria><criterion test_ref="oval:aegis:tst:1"/></criteria>
+    </definition>
+    <definition id="oval:aegis:def:2" version="1" class="compliance">
+      <metadata><title>missing file</title><description>missing</description></metadata>
+      <criteria><criterion test_ref="oval:aegis:tst:2"/></criteria>
+    </definition>
+  </definitions>
+  <tests>
+    <unix:file_test id="oval:aegis:tst:1" version="1" check="all" comment="passwd">
+      <unix:object object_ref="oval:aegis:obj:1"/>
+    </unix:file_test>
+    <unix:file_test id="oval:aegis:tst:2" version="1" check="all" comment="missing">
+      <unix:object object_ref="oval:aegis:obj:2"/>
+    </unix:file_test>
+  </tests>
+  <objects>
+    <unix:file_object id="oval:aegis:obj:1" version="1"><unix:filepath>/etc/passwd</unix:filepath></unix:file_object>
+    <unix:file_object id="oval:aegis:obj:2" version="1"><unix:filepath>/nonexistent-aegis-check</unix:filepath></unix:file_object>
+  </objects>
+</oval_definitions>"#;
+    std::fs::write(&xccdf_path, xccdf_xml).unwrap();
+    std::fs::write(&oval_path, oval_xml).unwrap();
+    let xccdf_sha256 = hex::encode(Sha256::digest(xccdf_xml.as_bytes()));
+
+    let pkg_lock_json = r#"{
+  "name": "aegis-vuln-sample",
+  "version": "1.0.0",
+  "lockfileVersion": 2,
+  "requires": true,
+  "packages": {
+    "node_modules/lodash": {
+      "version": "4.17.15",
+      "resolved": "https://registry.npmjs.org/lodash/-/lodash-4.17.15.tgz"
+    }
+  },
+  "dependencies": {
+    "lodash": { "version": "4.17.15" }
+  }
+}"#;
+    std::fs::write(trivy_target_dir.join("package-lock.json"), pkg_lock_json).unwrap();
+
+    let oscap_wrapper = tmp_path.join("oscap-container.sh");
+    let trivy_wrapper = tmp_path.join("trivy-container.sh");
+    std::fs::write(
+        &oscap_wrapper,
+        format!(
+            "#!/bin/sh\nexec docker run --rm -v \"{dir}:{dir}\" ubuntu:24.04 bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openscap-scanner >/dev/null && exec oscap \"$@\"' -- \"$@\"\n",
+            dir = tmp_path.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        &trivy_wrapper,
+        format!(
+            "#!/bin/sh\nexec docker run --rm -v \"{dir}:{dir}\" ghcr.io/aquasecurity/trivy:latest \"$@\"\n",
+            dir = tmp_path.display()
+        ),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        std::fs::set_permissions(&oscap_wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&trivy_wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let agent_cfg = AgentConfig {
+        state_dir,
+        oscap_bin: oscap_wrapper,
+        trivy_bin: trivy_wrapper,
+        ..Default::default()
+    };
+
+    // 6a. Real containerized OpenSCAP via execute_and_stream_scan -> ControlStream -> NATS -> TimescaleDB
+    let real_oscap_job = create_scan_job(
+        &app,
+        &ctx,
+        org_id,
+        agent_id,
+        real_oscap_policy_id,
+        "openscap",
+    )
+    .await;
+    execute_and_stream_scan(
+        &agent_cfg,
+        ScanCommand {
+            scan_job_id: real_oscap_job.to_string(),
+            policy_id: real_oscap_policy_id.to_string(),
+            engine: "openscap".to_string(),
+            target_type: "host".to_string(),
+            profile_id: "xccdf_org.aegis_profile_baseline".to_string(),
+            content_ref: xccdf_path.to_string_lossy().into_owned(),
+            content_sha256: xccdf_sha256,
+        },
+        &tx,
+    )
+    .await
+    .expect("execute_and_stream_scan real containerized oscap");
+
+    let (real_oscap_st, real_oscap_err) =
+        wait_for_scan_job_terminal(&app, &ctx, real_oscap_job).await;
+    assert_eq!(
+        real_oscap_st, "completed",
+        "real oscap scan error: {real_oscap_err:?}"
+    );
+
+    let real_cf: HashMap<String, String> = with_tenant_tx(&app, &ctx, move |tx| {
+        Box::pin(async move {
+            let rows = sqlx::query_as::<_, (String, String)>(
+                "SELECT cf.rule_id, cf.result
+                 FROM compliance_findings AS cf
+                 INNER JOIN scan_results AS sr ON sr.id = cf.scan_result_id
+                 WHERE sr.scan_job_id = $1",
+            )
+            .bind(real_oscap_job)
+            .fetch_all(&mut **tx)
+            .await?;
+            Ok::<_, DatabaseError>(rows.into_iter().collect())
+        })
+    })
+    .await
+    .expect("query real oscap compliance_findings");
+    assert_eq!(real_cf.len(), 2);
+    assert_eq!(
+        real_cf
+            .get("xccdf_org.aegis_rule_etc_passwd_exists")
+            .map(String::as_str),
+        Some("pass")
+    );
+    assert_eq!(
+        real_cf
+            .get("xccdf_org.aegis_rule_missing_file")
+            .map(String::as_str),
+        Some("fail")
+    );
+
+    // 6b. Real containerized Trivy via execute_and_stream_scan -> ControlStream -> NATS -> TimescaleDB
+    let real_trivy_job =
+        create_scan_job(&app, &ctx, org_id, agent_id, real_trivy_policy_id, "trivy").await;
+    execute_and_stream_scan(
+        &agent_cfg,
+        ScanCommand {
+            scan_job_id: real_trivy_job.to_string(),
+            policy_id: real_trivy_policy_id.to_string(),
+            engine: "trivy".to_string(),
+            target_type: "filesystem".to_string(),
+            profile_id: "default".to_string(),
+            content_ref: trivy_target_dir.to_string_lossy().into_owned(),
+            content_sha256: String::new(),
+        },
+        &tx,
+    )
+    .await
+    .expect("execute_and_stream_scan real containerized trivy");
+
+    let (real_trivy_st, real_trivy_err) =
+        wait_for_scan_job_terminal(&app, &ctx, real_trivy_job).await;
+    assert_eq!(
+        real_trivy_st, "completed",
+        "real trivy scan error: {real_trivy_err:?}"
+    );
+
+    let real_vf: Vec<(String, String, String)> = with_tenant_tx(&app, &ctx, move |tx| {
+        Box::pin(async move {
+            let rows = sqlx::query_as::<_, (String, String, String)>(
+                "SELECT vf.vuln_id, vf.package_name, vf.severity
+                 FROM vulnerability_findings AS vf
+                 INNER JOIN scan_results AS sr ON sr.id = vf.scan_result_id
+                 WHERE sr.scan_job_id = $1",
+            )
+            .bind(real_trivy_job)
+            .fetch_all(&mut **tx)
+            .await?;
+            Ok::<_, DatabaseError>(rows)
+        })
+    })
+    .await
+    .expect("query real trivy vulnerability_findings");
+    assert!(
+        real_vf
+            .iter()
+            .any(|(vid, pkg, _)| vid == "CVE-2020-8203" && pkg == "lodash"),
+        "expected CVE-2020-8203 on lodash in real Trivy findings, got {real_vf:?}"
+    );
+
     // Give AEGIS_EVENTS listener a moment to flush all events and verify expected events arrived
     tokio::time::sleep(Duration::from_millis(200)).await;
     let recorded_events = events.lock().await;
-    for job_id in [oscap_job_1, oscap_job_2, trivy_job_1, trivy_job_2] {
+    for job_id in [
+        oscap_job_1,
+        oscap_job_2,
+        trivy_job_1,
+        trivy_job_2,
+        real_oscap_job,
+        real_trivy_job,
+    ] {
         assert!(
             recorded_events.iter().any(|e| e.resource_id == job_id
                 && e.event_type == "scan.status_changed"
@@ -996,7 +1417,7 @@ async fn phase4_chunked_scan_ingestion_and_drift_scoring_suite() {
             "missing scan.completed event for {job_id}"
         );
     }
-    for bad_job_id in [bad_xml_job, bad_json_job] {
+    for bad_job_id in [bad_xml_job, bad_json_job, err_chunk_job] {
         assert!(
             recorded_events.iter().any(|e| e.resource_id == bad_job_id
                 && e.event_type == "scan.status_changed"
@@ -1005,6 +1426,7 @@ async fn phase4_chunked_scan_ingestion_and_drift_scoring_suite() {
         );
     }
 
+    drop(tx_b);
     drop(tx);
     let _ = shutdown_tx.send(true);
     events_task.abort();

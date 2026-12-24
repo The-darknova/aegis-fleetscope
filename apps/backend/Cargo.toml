@@ -42,5 +42,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+aegis-agent = { path = "../agent" }
+tempfile = "3"
 testcontainers = { workspace = true }
 testcontainers-modules = { workspace = true }
