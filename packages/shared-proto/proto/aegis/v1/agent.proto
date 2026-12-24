@@ -1,0 +1,150 @@
+syntax = "proto3";
+
+package aegis.v1;
+
+service AgentService {
+  // Unauthenticated-mTLS ONLY: requires short-lived org-scoped join token + PKCS#10 CSR.
+  rpc Enroll(EnrollRequest) returns (EnrollResponse);
+
+  // Requires valid client mTLS cert; rotates cert for same (org_id, agent_id).
+  rpc RenewCertificate(RenewCertificateRequest) returns (RenewCertificateResponse);
+
+  // Requires valid client mTLS cert; persistent bidirectional control & telemetry stream.
+  rpc ControlStream(stream AgentMessage) returns (stream ServerMessage);
+}
+
+message HostMetadata {
+  string hostname = 1;
+  string kind = 2;
+  string os_name = 3;
+  string os_version = 4;
+  string kernel_version = 5;
+  string arch = 6;
+  string agent_version = 7;
+  repeated string capabilities = 8;
+}
+
+message SigningPublicKey {
+  string key_id = 1;
+  bytes ed25519_pubkey = 2;
+}
+
+message EnrollRequest {
+  string enrollment_token = 1;
+  bytes csr_pem = 2;
+  HostMetadata host = 3;
+}
+
+message EnrollResponse {
+  string agent_id = 1;
+  string org_id = 2;
+  bytes client_cert_pem = 3;
+  bytes ca_cert_pem = 4;
+  repeated SigningPublicKey remediation_public_keys = 5;
+  string not_after_rfc3339 = 6;
+}
+
+message RenewCertificateRequest {
+  bytes csr_pem = 1;
+}
+
+message RenewCertificateResponse {
+  bytes client_cert_pem = 1;
+  bytes ca_cert_pem = 2;
+  repeated SigningPublicKey remediation_public_keys = 3;
+  string not_after_rfc3339 = 4;
+}
+
+message Heartbeat {
+  string agent_id = 1;
+  uint64 uptime_secs = 2;
+  uint64 ram_bytes = 3;
+  float cpu_pct = 4;
+  uint32 active_jobs = 5;
+}
+
+message HostInventory {
+  HostMetadata host = 1;
+  uint32 packages_count = 2;
+  uint32 containers_count = 3;
+  string k8s_summary_json = 4;
+}
+
+message ScanResultChunk {
+  string scan_job_id = 1;
+  string engine = 2;
+  uint32 seq = 3;
+  bytes data = 4;
+  bool is_final = 5;
+  string sha256_total = 6;
+  string error = 7;
+}
+
+message RemediationResult {
+  string remediation_request_id = 1;
+  string nonce = 2;
+  bool dry_run = 3;
+  int32 exit_code = 4;
+  bool changed = 5;
+  string output_summary = 6;
+  string output_sha256 = 7;
+  string started_at = 8;
+  string completed_at = 9;
+}
+
+message CommandAck {
+  string command_id = 1;
+  bool accepted = 2;
+  string message = 3;
+}
+
+message AgentMessage {
+  oneof payload {
+    Heartbeat heartbeat = 1;
+    HostInventory inventory = 2;
+    ScanResultChunk scan_chunk = 3;
+    RemediationResult remediation_result = 4;
+    CommandAck ack = 5;
+  }
+}
+
+message ScanCommand {
+  string scan_job_id = 1;
+  string policy_id = 2;
+  string engine = 3;
+  string target_type = 4;
+  string profile_id = 5;
+  string content_ref = 6;
+  string content_sha256 = 7;
+}
+
+message RemediationCommand {
+  string remediation_request_id = 1;
+  string org_id = 2;
+  string agent_id = 3;
+  string kind = 4;
+  string target_ref = 5;
+  bool dry_run = 6;
+  string nonce = 7;
+  string expires_at_rfc3339 = 8;
+  string signing_key_id = 9;
+  bytes canonical_payload = 10;
+  bytes ed25519_signature = 11;
+}
+
+message CancelCommand {
+  string command_id = 1;
+}
+
+message Ping {
+  int64 unix_ms = 1;
+}
+
+message ServerMessage {
+  oneof payload {
+    ScanCommand scan = 1;
+    RemediationCommand remediation = 2;
+    CancelCommand cancel = 3;
+    Ping ping = 4;
+  }
+}

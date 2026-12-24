@@ -1,7 +1,7 @@
 fn main() {
     println!(
-        "aegis-backend initialized ({}, {})",
-        aegis_proto::crate_name(),
-        aegis_database::crate_name()
+        "aegis-backend initialized (spiffe domain={}, default role={})",
+        aegis_proto::SPIFFE_TRUST_DOMAIN,
+        aegis_database::OrgRole::Owner
     );
 }
