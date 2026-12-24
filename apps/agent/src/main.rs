@@ -8,6 +8,7 @@ use aegis_agent::control::{
 };
 use aegis_agent::identity::{ensure_enrolled, spawn_renewal_actor};
 use aegis_agent::inventory::{collect_host_metadata, spawn_telemetry_actor};
+use aegis_agent::scanners::spawn_scan_worker_actor;
 use aegis_agent::storage::AgentStorage;
 use aegis_proto::aegis::v1::AgentMessage;
 use anyhow::Context;
@@ -71,18 +72,23 @@ async fn main() -> anyhow::Result<()> {
     let _telemetry_handle = spawn_telemetry_actor(
         cfg.clone(),
         state_rx.clone(),
+        active_jobs.clone(),
+        outbound_tx.clone(),
+        shutdown_rx.clone(),
+    );
+
+    let _scan_handle = spawn_scan_worker_actor(
+        cfg.clone(),
+        dispatch_rxs.scan_rx,
         active_jobs,
         outbound_tx.clone(),
         shutdown_rx.clone(),
     );
 
-    // Drain scan/remediation/cancel dispatch channels until Phase 4 & 6 worker actors are wired.
+    // Drain remediation/cancel dispatch channels until Phase 6 executor is wired.
     tokio::spawn(async move {
         loop {
             tokio::select! {
-                Some(cmd) = dispatch_rxs.scan_rx.recv() => {
-                    tracing::info!(scan_job_id = %cmd.scan_job_id, "received ScanCommand (Phase 4 scanner pending)");
-                }
                 Some(cmd) = dispatch_rxs.remediation_rx.recv() => {
                     tracing::info!(remediation_request_id = %cmd.remediation_request_id, "received RemediationCommand (Phase 6 executor pending)");
                 }
