@@ -14,6 +14,10 @@ async-trait = { workspace = true }
 tonic = { workspace = true }
 tonic-prost = { workspace = true }
 prost = { workspace = true }
+tower = { workspace = true }
+hyper = "1"
+rustls = { workspace = true }
+tokio-rustls = { workspace = true }
 sqlx = { workspace = true }
 async-nats = { workspace = true }
 ed25519-dalek = { workspace = true }

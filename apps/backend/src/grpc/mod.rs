@@ -1,18 +1,22 @@
+pub mod auth_interceptor;
 pub mod control_stream;
 pub mod enroll;
 pub mod renew;
+pub mod tls;
 
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
 
 use aegis_database::PgPool;
-use aegis_proto::aegis::v1::agent_service_server::AgentService;
+use aegis_proto::aegis::v1::agent_service_server::{AgentService, AgentServiceServer};
 use aegis_proto::aegis::v1::{
     EnrollRequest, EnrollResponse, RenewCertificateRequest, RenewCertificateResponse, ServerMessage,
 };
 use futures::Stream;
-use tokio::sync::{mpsc, RwLock};
+use tokio::net::TcpListener;
+use tokio::sync::{mpsc, watch, RwLock};
+use tonic::transport::Server;
 use tonic::{Request, Response, Status, Streaming};
 use uuid::Uuid;
 
@@ -173,4 +177,25 @@ impl AgentService for AgentGrpcService {
     ) -> Result<Response<Self::ControlStreamStream>, Status> {
         control_stream::handle_control_stream(self, request).await
     }
+}
+
+/// Serves `AgentService` over a single-port TLS 1.3 mTLS listener with async revocation checks.
+pub async fn serve_grpc_mtls(
+    listener: TcpListener,
+    tls_config: Arc<rustls::ServerConfig>,
+    service: AgentGrpcService,
+    shutdown_rx: watch::Receiver<bool>,
+) -> Result<(), BackendError> {
+    let pool = service.pool.clone();
+    let incoming = tls::incoming_mtls_stream(listener, tls_config, shutdown_rx.clone());
+    let mut shutdown_wait = shutdown_rx;
+
+    Server::builder()
+        .layer(auth_interceptor::MtlsAuthLayer::new(pool))
+        .add_service(AgentServiceServer::new(service))
+        .serve_with_incoming_shutdown(incoming, async move {
+            let _ = shutdown_wait.wait_for(|v| *v).await;
+        })
+        .await
+        .map_err(|e| BackendError::Internal(format!("gRPC server exited with error: {e}")))
 }
