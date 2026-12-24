@@ -323,8 +323,24 @@ cp "${REPO_ROOT}/deploy/certs/dev/ca.crt" "${SANDBOX_E2E_HOST}/ca.crt"
 cp "${REPO_ROOT}/apps/dashboard/playwright.config.ts" "${SANDBOX_E2E_HOST}/playwright.config.ts"
 cp -R "${REPO_ROOT}/apps/dashboard/e2e/." "${SANDBOX_E2E_HOST}/e2e/"
 
-if [[ ! -d "${SANDBOX_E2E_HOST}/node_modules/@playwright/test" ]]; then
-  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm --prefix "${SANDBOX_E2E_HOST}" install --no-save --no-package-lock @playwright/test@1.49.1 >/dev/null
+PLAYWRIGHT_VERSION="1.55.1"
+INSTALLED_PW_VERSION="$(node -e "try{console.log(require('${SANDBOX_E2E_HOST}/node_modules/@playwright/test/package.json').version)}catch{}" 2>/dev/null || true)"
+if [[ "${INSTALLED_PW_VERSION}" != "${PLAYWRIGHT_VERSION}" ]]; then
+  rm -rf "${SANDBOX_E2E_HOST}/node_modules"
+  cat > "${SANDBOX_E2E_HOST}/package.json" <<EOF
+{
+  "name": "aegis-e2e-runner",
+  "private": true,
+  "dependencies": {
+    "@playwright/test": "${PLAYWRIGHT_VERSION}"
+  }
+}
+EOF
+  cat > "${SANDBOX_E2E_HOST}/.npmrc" <<'EOF'
+node-linker=hoisted
+ignore-scripts=true
+EOF
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 pnpm --dir "${SANDBOX_E2E_HOST}" install --no-lockfile >/dev/null
 fi
 chmod -R a+rX "${SANDBOX_E2E_HOST}"
 chmod -R 777 "${SANDBOX_ARTIFACTS_HOST}"

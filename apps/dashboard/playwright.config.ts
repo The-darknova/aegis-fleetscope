@@ -50,7 +50,7 @@ export default defineConfig({
   ],
   use: {
     baseURL: process.env.E2E_BASE_URL ?? "https://172.24.0.1:8443",
-    ignoreHTTPSErrors: true,
+    ignoreHTTPSErrors: false,
     viewport: { width: 1280, height: 800 },
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
