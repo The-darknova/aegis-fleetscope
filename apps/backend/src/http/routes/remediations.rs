@@ -266,9 +266,22 @@ pub async fn post_approve_remediation(
                 ed25519_signature: approved.signature.clone(),
             },
         };
-        dispatcher.dispatch(&env).await?;
-        mark_remediation_dispatched(&state.pool, auth.tenant(), approved.request.id).await?;
-        approved.request.status = "dispatched".to_string();
+        match dispatcher.dispatch(&env).await {
+            Ok(()) => {
+                mark_remediation_dispatched(&state.pool, auth.tenant(), approved.request.id)
+                    .await?;
+                approved.request.status = "dispatched".to_string();
+            }
+            Err(err) => {
+                tracing::warn!(
+                    org_id = %approved.request.org_id,
+                    agent_id = %approved.request.agent_id,
+                    remediation_request_id = %approved.request.id,
+                    error = %err,
+                    "failed immediate NATS dispatch after remediation approval; leaving status='approved' for outbox sweeper"
+                );
+            }
+        }
     }
 
     if let Some(publisher) = &state.nats_publisher {

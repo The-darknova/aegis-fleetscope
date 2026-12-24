@@ -1,0 +1,83 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                    SELECT\n                        rr.id, rr.org_id, rr.agent_id, a.host_group_id,\n                        rr.kind, rr.target_ref, rr.dry_run, rr.nonce,\n                        rr.expires_at,\n                        rr.signing_key_id AS \"signing_key_id!\",\n                        rr.signature AS \"signature!\"\n                    FROM remediation_requests rr\n                    JOIN agents a ON a.org_id = rr.org_id AND a.id = rr.agent_id\n                    WHERE rr.org_id = $1\n                      AND rr.status = 'approved'\n                      AND rr.signature IS NOT NULL\n                      AND rr.signing_key_id IS NOT NULL\n                      AND rr.expires_at > now()\n                      AND a.status != 'revoked'\n                    ORDER BY rr.approved_at ASC NULLS LAST, rr.created_at ASC\n                    LIMIT $2\n                    ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "agent_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 3,
+        "name": "host_group_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 4,
+        "name": "kind",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "target_ref",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "dry_run",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 7,
+        "name": "nonce",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 8,
+        "name": "expires_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 9,
+        "name": "signing_key_id!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "signature!",
+        "type_info": "Bytea"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "d8ce5047ea997077a9aff5a33d429b341098397711770703b6abf93f101f645d"
+}

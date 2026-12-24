@@ -1,22 +1,30 @@
+use std::time::Duration;
+
 use aegis_database::repos::fleet::{insert_audit_log, NewAuditLog};
 use aegis_database::repos::remediations::{
-    record_remediation_execution, NewRemediationExecution, RecordRemediationExecutionOutcome,
+    expire_stale_remediations, list_approved_undispatched_remediations,
+    mark_remediation_dispatched, record_remediation_execution, NewRemediationExecution,
+    RecordRemediationExecutionOutcome,
 };
 use aegis_database::{ActorType, PgPool, TenantContext};
 use async_nats::jetstream;
 use async_nats::jetstream::consumer::pull::Config as PullConfig;
 use async_nats::jetstream::consumer::AckPolicy;
 use async_nats::jetstream::AckKind;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use futures::StreamExt;
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::crypto::remediation_signer::CanonicalRemediationPayload;
 use crate::error::BackendError;
 use crate::nats::subjects::{
     CONSUMER_REMEDIATION_INGESTOR, STREAM_REMEDIATIONS, SUBJECT_REMEDIATIONS_PATTERN,
 };
-use crate::nats::{NatsPublisher, RemediationEventPayload, RemediationResultEnvelope};
+use crate::nats::{
+    ControlCommand, ControlCommandEnvelope, NatsControlDispatcher, NatsPublisher,
+    RemediationEventPayload, RemediationResultEnvelope,
+};
 
 pub async fn process_remediation_result(
     pool: &PgPool,
@@ -105,6 +113,14 @@ pub async fn process_remediation_result(
                 }
             }
         }
+        RecordRemediationExecutionOutcome::AlreadyRecorded => {
+            tracing::debug!(
+                org_id = %env.org_id,
+                agent_id = %env.agent_id,
+                request_id = %env.remediation_request_id,
+                "ignoring idempotent duplicate RemediationResult"
+            );
+        }
         RecordRemediationExecutionOutcome::Mismatch { reason } => {
             tracing::warn!(
                 org_id = %env.org_id,
@@ -125,6 +141,85 @@ pub async fn process_remediation_result(
     }
 
     Ok(())
+}
+
+pub async fn sweep_approved_remediations(
+    pool: &PgPool,
+    dispatcher: &NatsControlDispatcher,
+    publisher: Option<&NatsPublisher>,
+) -> Result<u64, BackendError> {
+    let expired = expire_stale_remediations(pool).await?;
+    if expired > 0 {
+        tracing::info!(expired, "marked expired remediation requests");
+    }
+
+    let pending = list_approved_undispatched_remediations(pool, 100).await?;
+    let mut dispatched_count: u64 = 0;
+
+    for row in pending {
+        let canonical_payload = CanonicalRemediationPayload::from_typed(
+            row.org_id,
+            row.agent_id,
+            row.id,
+            &row.kind,
+            &row.target_ref,
+            row.dry_run,
+            row.nonce,
+            row.expires_at,
+        )
+        .encode();
+
+        let env = ControlCommandEnvelope {
+            org_id: row.org_id,
+            agent_id: row.agent_id,
+            command: ControlCommand::Remediation {
+                remediation_request_id: row.id,
+                remediation_kind: row.kind,
+                target_ref: row.target_ref,
+                dry_run: row.dry_run,
+                nonce: row.nonce,
+                expires_at_rfc3339: row.expires_at.to_rfc3339_opts(SecondsFormat::Millis, true),
+                signing_key_id: row.signing_key_id,
+                canonical_payload,
+                ed25519_signature: row.signature,
+            },
+        };
+
+        if let Err(err) = dispatcher.dispatch(&env).await {
+            tracing::warn!(
+                org_id = %row.org_id,
+                agent_id = %row.agent_id,
+                request_id = %row.id,
+                error = %err,
+                "outbox sweep dispatch failed; will retry on next tick"
+            );
+            continue;
+        }
+
+        let sys_ctx = TenantContext::for_system(row.org_id);
+        mark_remediation_dispatched(pool, &sys_ctx, row.id).await?;
+        dispatched_count = dispatched_count.saturating_add(1);
+
+        if let Some(pub_ref) = publisher {
+            let _ = pub_ref
+                .publish_remediation_event(
+                    row.org_id,
+                    &RemediationEventPayload {
+                        event_id: Uuid::new_v4(),
+                        event_type: "remediation.updated".to_string(),
+                        org_id: row.org_id,
+                        agent_id: row.agent_id,
+                        host_group_id: row.host_group_id,
+                        resource_id: row.id,
+                        status: "dispatched".to_string(),
+                        occurred_at: Utc::now(),
+                    },
+                )
+                .await;
+        }
+    }
+
+    Ok(dispatched_count)
 }
 
 pub async fn run_remediations_worker(
@@ -158,12 +253,21 @@ pub async fn run_remediations_worker(
         BackendError::Nats(format!("failed to stream AEGIS_REMEDIATIONS messages: {e}"))
     })?;
 
+    let dispatcher = NatsControlDispatcher::new(js);
+    let mut sweep_interval = tokio::time::interval(Duration::from_secs(5));
+    sweep_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
     loop {
         tokio::select! {
             _ = shutdown_rx.changed() => {
                 if *shutdown_rx.borrow() {
                     tracing::info!("shutting down AEGIS_REMEDIATIONS worker");
                     break;
+                }
+            }
+            _ = sweep_interval.tick() => {
+                if let Err(err) = sweep_approved_remediations(&pool, &dispatcher, publisher.as_ref()).await {
+                    tracing::warn!(error = %err, "approved remediation outbox sweep failed");
                 }
             }
             maybe_msg = messages.next() => {

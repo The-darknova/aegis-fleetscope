@@ -26,19 +26,28 @@ use aegis_backend::crypto::remediation_signer::RemediationSigner;
 use aegis_backend::grpc::auth_interceptor::spawn_revocation_listener;
 use aegis_backend::grpc::tls::build_mtls_server_config;
 use aegis_backend::grpc::{serve_grpc_mtls, ActiveControlStreams, AgentGrpcService};
+use aegis_backend::http::routes::remediations::sign_remediation_approval;
 use aegis_backend::http::sse::{spawn_nats_sse_bridge, SseEventHub};
 use aegis_backend::http::{build_router, AppState};
+use aegis_backend::nats::subjects::{agent_commands, org_events_topic, EventTopic};
 use aegis_backend::nats::{
-    provision_streams, spawn_control_dispatcher, NatsControlDispatcher, NatsPublisher,
+    provision_streams, spawn_control_dispatcher, ControlCommandEnvelope, NatsControlDispatcher,
+    NatsPublisher, RemediationResultEnvelope,
 };
 use aegis_backend::pki::internal_ca::InternalCaIssuer;
-use aegis_backend::worker::remediation_ingestor::run_remediations_worker;
+use aegis_backend::worker::remediation_ingestor::{
+    process_remediation_result, run_remediations_worker, sweep_approved_remediations,
+};
+use aegis_database::repos::remediations::{
+    approve_remediation_request, create_remediation_request, mark_remediation_dispatched,
+};
 use aegis_database::{
-    app_pool, migrate, migrator_pool, with_tenant_tx, DatabaseError, PgPool, TenantContext,
+    app_pool, migrate, migrator_pool, with_tenant_tx, DatabaseError, OrgRole, PgPool, TenantContext,
 };
 use aegis_proto::aegis::v1::agent_service_client::AgentServiceClient;
 use aegis_proto::aegis::v1::{
-    agent_message, AgentMessage, EnrollRequest, HostMetadata, RemediationCommand, RemediationResult,
+    agent_message, server_message, AgentMessage, EnrollRequest, HostMetadata, RemediationCommand,
+    RemediationResult,
 };
 use async_nats::jetstream;
 use axum::http::StatusCode;
@@ -46,6 +55,7 @@ use chrono::{Duration as ChronoDuration, SecondsFormat, Utc};
 use ed25519_dalek::pkcs8::spki::der::pem::LineEnding;
 use ed25519_dalek::pkcs8::{EncodePrivateKey, EncodePublicKey};
 use ed25519_dalek::{Signer, SigningKey};
+use futures::StreamExt;
 use rand::rngs::OsRng;
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, SanType,
@@ -1304,4 +1314,368 @@ async fn phase6_signed_remediation_security_and_e2e_suite() {
     let _ = sse_handle.await;
     let _ = http_handle.await;
     let _ = grpc_handle.await;
+}
+
+#[tokio::test]
+async fn approved_outbox_sweeper_dispatches_undispatched_and_expires_stale() {
+    let (_pg, _nats, migrator, app, nats_client, js) = start_infra().await;
+
+    let org_id = Uuid::new_v4();
+    let requester_id = Uuid::new_v4();
+    let approver_id = Uuid::new_v4();
+    let hg_id = Uuid::new_v4();
+    let agent_id = Uuid::new_v4();
+    let pw_hash = hash_password("TestPass123!".to_string()).await.unwrap();
+
+    sqlx::query("INSERT INTO organizations (id, slug, name, require_two_person_remediation) VALUES ($1, $2, 'Sweeper Org', true)")
+        .bind(org_id)
+        .bind(format!("sweep-{}", &org_id.to_string()[..8]))
+        .execute(&migrator)
+        .await
+        .unwrap();
+
+    for (uid, email) in [
+        (requester_id, "req@sweep.local"),
+        (approver_id, "app@sweep.local"),
+    ] {
+        sqlx::query("INSERT INTO users (id, email, display_name, password_hash, auth_provider) VALUES ($1, $2, 'User', $3, 'local')")
+            .bind(uid)
+            .bind(email)
+            .bind(&pw_hash)
+            .execute(&migrator)
+            .await
+            .unwrap();
+    }
+
+    let sys_ctx = TenantContext::for_system(org_id);
+    with_tenant_tx(&app, &sys_ctx, move |tx| {
+        Box::pin(async move {
+            sqlx::query("INSERT INTO org_memberships (org_id, user_id, role) VALUES ($1, $2, 'operator'), ($1, $3, 'admin')")
+                .bind(org_id)
+                .bind(requester_id)
+                .bind(approver_id)
+                .execute(&mut **tx)
+                .await?;
+            sqlx::query("INSERT INTO host_groups (id, org_id, name) VALUES ($1, $2, 'default')")
+                .bind(hg_id)
+                .bind(org_id)
+                .execute(&mut **tx)
+                .await?;
+            sqlx::query("INSERT INTO agents (id, org_id, host_group_id, hostname, kind, status) VALUES ($1, $2, $3, 'host-sweep', 'linux_host', 'online')")
+                .bind(agent_id)
+                .bind(org_id)
+                .bind(hg_id)
+                .execute(&mut **tx)
+                .await?;
+            Ok::<_, DatabaseError>(())
+        })
+    })
+    .await
+    .unwrap();
+
+    let sk = SigningKey::generate(&mut OsRng);
+    let pem = sk.to_pkcs8_pem(LineEnding::LF).unwrap();
+    let signer = Arc::new(RemediationSigner::from_pkcs8_pem("kid-sweep-1", &pem).unwrap());
+
+    let op_ctx = TenantContext::for_user(org_id, requester_id, OrgRole::Operator, vec![]);
+    let admin_ctx = TenantContext::for_user(org_id, approver_id, OrgRole::Admin, vec![]);
+
+    // 1. Valid approved request left undispatched (simulating transient NATS outage during approve)
+    let req_valid_id = Uuid::new_v4();
+    let nonce_valid = Uuid::new_v4();
+    create_remediation_request(
+        &app,
+        &op_ctx,
+        req_valid_id,
+        agent_id,
+        "builtin_fixer",
+        "aegis.dry_run_noop",
+        true,
+        nonce_valid,
+        Utc::now() + ChronoDuration::minutes(15),
+        &[0x11; 32],
+    )
+    .await
+    .unwrap();
+
+    let signer_1 = Arc::clone(&signer);
+    approve_remediation_request(
+        &app,
+        &admin_ctx,
+        req_valid_id,
+        15,
+        move |o, a, r, k, t, d, n, e| sign_remediation_approval(&signer_1, o, a, r, k, t, d, n, e),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+
+    // 2. Approved request whose expires_at is already in the past
+    let req_expired_id = Uuid::new_v4();
+    let nonce_expired = Uuid::new_v4();
+    create_remediation_request(
+        &app,
+        &op_ctx,
+        req_expired_id,
+        agent_id,
+        "builtin_fixer",
+        "aegis.dry_run_noop",
+        true,
+        nonce_expired,
+        Utc::now() + ChronoDuration::minutes(15),
+        &[0x22; 32],
+    )
+    .await
+    .unwrap();
+
+    let signer_2 = Arc::clone(&signer);
+    approve_remediation_request(
+        &app,
+        &admin_ctx,
+        req_expired_id,
+        -1,
+        move |o, a, r, k, t, d, n, e| sign_remediation_approval(&signer_2, o, a, r, k, t, d, n, e),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+
+    let mut ctrl_sub = nats_client
+        .subscribe(agent_commands(org_id, agent_id))
+        .await
+        .unwrap();
+    let mut ev_sub = nats_client
+        .subscribe(org_events_topic(org_id, EventTopic::Remediations))
+        .await
+        .unwrap();
+
+    let dispatcher = NatsControlDispatcher::new(js.clone());
+    let publisher = NatsPublisher::new(js);
+    let dispatched = sweep_approved_remediations(&app, &dispatcher, Some(&publisher))
+        .await
+        .expect("outbox sweep");
+    assert_eq!(dispatched, 1);
+
+    // Verify AEGIS_CONTROL received the signed command and signature still verifies cleanly
+    let ctrl_msg = tokio::time::timeout(Duration::from_secs(5), ctrl_sub.next())
+        .await
+        .expect("control msg timeout")
+        .expect("control msg");
+    let env: ControlCommandEnvelope = serde_json::from_slice(&ctrl_msg.payload).unwrap();
+    match env.into_server_message().payload.unwrap() {
+        server_message::Payload::Remediation(cmd) => {
+            assert_eq!(cmd.remediation_request_id, req_valid_id.to_string());
+            signer
+                .verify(
+                    &cmd.signing_key_id,
+                    &cmd.canonical_payload,
+                    &cmd.ed25519_signature,
+                )
+                .expect("reconstructed canonical payload verifies against stored signature");
+        }
+        other => panic!("unexpected control payload: {other:?}"),
+    }
+
+    // Verify AEGIS_EVENTS received remediation.updated (dispatched)
+    let ev_msg = tokio::time::timeout(Duration::from_secs(5), ev_sub.next())
+        .await
+        .expect("event msg timeout")
+        .expect("event msg");
+    let ev_json: Value = serde_json::from_slice(&ev_msg.payload).unwrap();
+    assert_eq!(ev_json["event_type"], "remediation.updated");
+    assert_eq!(ev_json["resource_id"], req_valid_id.to_string());
+    assert_eq!(ev_json["status"], "dispatched");
+
+    // Verify DB statuses: valid -> 'dispatched', expired -> 'expired'
+    let statuses: (String, String) = with_tenant_tx(&app, &sys_ctx, move |tx| {
+        Box::pin(async move {
+            let s1: String =
+                sqlx::query_scalar("SELECT status FROM remediation_requests WHERE id = $1")
+                    .bind(req_valid_id)
+                    .fetch_one(&mut **tx)
+                    .await?;
+            let s2: String =
+                sqlx::query_scalar("SELECT status FROM remediation_requests WHERE id = $1")
+                    .bind(req_expired_id)
+                    .fetch_one(&mut **tx)
+                    .await?;
+            Ok::<_, DatabaseError>((s1, s2))
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(statuses.0, "dispatched");
+    assert_eq!(statuses.1, "expired");
+}
+
+#[tokio::test]
+async fn idempotent_nats_redelivery_records_single_execution_without_mismatch_audit() {
+    let (_pg, _nats, migrator, app, _nats_client, js) = start_infra().await;
+
+    let org_id = Uuid::new_v4();
+    let req_user_id = Uuid::new_v4();
+    let app_user_id = Uuid::new_v4();
+    let agent_id = Uuid::new_v4();
+    let pw_hash = hash_password("TestPass123!".to_string()).await.unwrap();
+
+    sqlx::query("INSERT INTO organizations (id, slug, name, require_two_person_remediation) VALUES ($1, $2, 'Idem Org', false)")
+        .bind(org_id)
+        .bind(format!("idem-{}", &org_id.to_string()[..8]))
+        .execute(&migrator)
+        .await
+        .unwrap();
+
+    for (uid, email) in [
+        (req_user_id, "u1@idem.local"),
+        (app_user_id, "u2@idem.local"),
+    ] {
+        sqlx::query("INSERT INTO users (id, email, display_name, password_hash, auth_provider) VALUES ($1, $2, 'User', $3, 'local')")
+            .bind(uid)
+            .bind(email)
+            .bind(&pw_hash)
+            .execute(&migrator)
+            .await
+            .unwrap();
+    }
+
+    let sys_ctx = TenantContext::for_system(org_id);
+    with_tenant_tx(&app, &sys_ctx, move |tx| {
+        Box::pin(async move {
+            sqlx::query("INSERT INTO org_memberships (org_id, user_id, role) VALUES ($1, $2, 'operator'), ($1, $3, 'admin')")
+                .bind(org_id)
+                .bind(req_user_id)
+                .bind(app_user_id)
+                .execute(&mut **tx)
+                .await?;
+            sqlx::query("INSERT INTO agents (id, org_id, hostname, kind, status) VALUES ($1, $2, 'host-idem', 'linux_host', 'online')")
+                .bind(agent_id)
+                .bind(org_id)
+                .execute(&mut **tx)
+                .await?;
+            Ok::<_, DatabaseError>(())
+        })
+    })
+    .await
+    .unwrap();
+
+    let sk = SigningKey::generate(&mut OsRng);
+    let pem = sk.to_pkcs8_pem(LineEnding::LF).unwrap();
+    let signer = Arc::new(RemediationSigner::from_pkcs8_pem("kid-idem-1", &pem).unwrap());
+
+    let admin_ctx = TenantContext::for_user(org_id, app_user_id, OrgRole::Admin, vec![]);
+    let req_id = Uuid::new_v4();
+    let nonce = Uuid::new_v4();
+    create_remediation_request(
+        &app,
+        &admin_ctx,
+        req_id,
+        agent_id,
+        "builtin_fixer",
+        "aegis.dry_run_noop",
+        true,
+        nonce,
+        Utc::now() + ChronoDuration::minutes(15),
+        &[0x33; 32],
+    )
+    .await
+    .unwrap();
+
+    approve_remediation_request(
+        &app,
+        &admin_ctx,
+        req_id,
+        15,
+        move |o, a, r, k, t, d, n, e| sign_remediation_approval(&signer, o, a, r, k, t, d, n, e),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    mark_remediation_dispatched(&app, &admin_ctx, req_id)
+        .await
+        .unwrap();
+
+    let publisher = NatsPublisher::new(js);
+    let now_str = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+    let result_env = RemediationResultEnvelope {
+        org_id,
+        agent_id,
+        remediation_request_id: req_id,
+        nonce: nonce.hyphenated().to_string(),
+        dry_run: true,
+        exit_code: 0,
+        changed: false,
+        output_summary: "dry-run noop preview".to_string(),
+        output_sha256: "a".repeat(64),
+        started_at: now_str.clone(),
+        completed_at: now_str.clone(),
+        received_at: Utc::now(),
+    };
+    let payload = serde_json::to_vec(&result_env).unwrap();
+
+    // First delivery + redelivery with identical (agent_id, nonce)
+    process_remediation_result(&app, Some(&publisher), &payload)
+        .await
+        .expect("first delivery");
+    process_remediation_result(&app, Some(&publisher), &payload)
+        .await
+        .expect("idempotent redelivery");
+
+    let counts: (String, i64, i64, i64) = with_tenant_tx(&app, &sys_ctx, move |tx| {
+        Box::pin(async move {
+            let status: String =
+                sqlx::query_scalar("SELECT status FROM remediation_requests WHERE id = $1")
+                    .bind(req_id)
+                    .fetch_one(&mut **tx)
+                    .await?;
+            let execs: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM remediation_executions WHERE remediation_request_id = $1",
+            )
+            .bind(req_id)
+            .fetch_one(&mut **tx)
+            .await?;
+            let executed_audits: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM audit_logs WHERE action = 'remediation.executed' AND resource_id = $1",
+            )
+            .bind(req_id.to_string())
+            .fetch_one(&mut **tx)
+            .await?;
+            let mismatch_audits: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM audit_logs WHERE action = 'agent.remediation_mismatch' AND resource_id = $1",
+            )
+            .bind(req_id.to_string())
+            .fetch_one(&mut **tx)
+            .await?;
+            Ok::<_, DatabaseError>((status, execs, executed_audits, mismatch_audits))
+        })
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(counts.0, "succeeded");
+    assert_eq!(counts.1, 1);
+    assert_eq!(counts.2, 1);
+    assert_eq!(counts.3, 0);
+
+    // Spoofed wrong-nonce result against already-succeeded request must still record mismatch audit
+    let mut spoofed_env = result_env;
+    spoofed_env.nonce = Uuid::new_v4().hyphenated().to_string();
+    let spoofed_payload = serde_json::to_vec(&spoofed_env).unwrap();
+    process_remediation_result(&app, Some(&publisher), &spoofed_payload)
+        .await
+        .expect("spoofed result handled cleanly");
+
+    let mismatch_after_spoof: i64 = with_tenant_tx(&app, &sys_ctx, move |tx| {
+        Box::pin(async move {
+            let cnt: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM audit_logs WHERE action = 'agent.remediation_mismatch' AND outcome = 'denied' AND resource_id = $1",
+            )
+            .bind(req_id.to_string())
+            .fetch_one(&mut **tx)
+            .await?;
+            Ok::<_, DatabaseError>(cnt)
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(mismatch_after_spoof, 1);
 }

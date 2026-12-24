@@ -538,7 +538,9 @@ where
                 });
             }
 
-            let new_expires_at = Utc::now() + Duration::minutes(ttl_minutes);
+            let raw_expires_at = Utc::now() + Duration::minutes(ttl_minutes);
+            let new_expires_at = DateTime::from_timestamp_millis(raw_expires_at.timestamp_millis())
+                .unwrap_or(raw_expires_at);
             let signed = sign_fn(
                 org_id,
                 existing.agent_id,
@@ -694,6 +696,117 @@ pub async fn mark_remediation_dispatched(
 }
 
 #[derive(Debug, Clone)]
+pub struct PendingDispatchRemediationRow {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    pub agent_id: Uuid,
+    pub host_group_id: Option<Uuid>,
+    pub kind: String,
+    pub target_ref: String,
+    pub dry_run: bool,
+    pub nonce: Uuid,
+    pub expires_at: DateTime<Utc>,
+    pub signing_key_id: String,
+    pub signature: Vec<u8>,
+}
+
+pub async fn list_approved_undispatched_remediations(
+    pool: &PgPool,
+    limit_per_org: i64,
+) -> Result<Vec<PendingDispatchRemediationRow>> {
+    let org_ids = sqlx::query_scalar!(r#"SELECT id FROM organizations"#)
+        .fetch_all(pool)
+        .await?;
+
+    let mut out = Vec::new();
+    for org_id in org_ids {
+        let ctx = TenantContext::for_system(org_id);
+        let mut org_rows = with_tenant_tx(pool, &ctx, move |tx| {
+            Box::pin(async move {
+                let rows = sqlx::query!(
+                    r#"
+                    SELECT
+                        rr.id, rr.org_id, rr.agent_id, a.host_group_id,
+                        rr.kind, rr.target_ref, rr.dry_run, rr.nonce,
+                        rr.expires_at,
+                        rr.signing_key_id AS "signing_key_id!",
+                        rr.signature AS "signature!"
+                    FROM remediation_requests rr
+                    JOIN agents a ON a.org_id = rr.org_id AND a.id = rr.agent_id
+                    WHERE rr.org_id = $1
+                      AND rr.status = 'approved'
+                      AND rr.signature IS NOT NULL
+                      AND rr.signing_key_id IS NOT NULL
+                      AND rr.expires_at > now()
+                      AND a.status != 'revoked'
+                    ORDER BY rr.approved_at ASC NULLS LAST, rr.created_at ASC
+                    LIMIT $2
+                    "#,
+                    org_id,
+                    limit_per_org,
+                )
+                .fetch_all(&mut **tx)
+                .await?;
+
+                Ok::<Vec<PendingDispatchRemediationRow>, DatabaseError>(
+                    rows.into_iter()
+                        .map(|r| PendingDispatchRemediationRow {
+                            id: r.id,
+                            org_id: r.org_id,
+                            agent_id: r.agent_id,
+                            host_group_id: r.host_group_id,
+                            kind: r.kind,
+                            target_ref: r.target_ref,
+                            dry_run: r.dry_run,
+                            nonce: r.nonce,
+                            expires_at: r.expires_at,
+                            signing_key_id: r.signing_key_id,
+                            signature: r.signature,
+                        })
+                        .collect(),
+                )
+            })
+        })
+        .await?;
+        out.append(&mut org_rows);
+    }
+
+    Ok(out)
+}
+
+pub async fn expire_stale_remediations(pool: &PgPool) -> Result<u64> {
+    let org_ids = sqlx::query_scalar!(r#"SELECT id FROM organizations"#)
+        .fetch_all(pool)
+        .await?;
+
+    let mut total_expired: u64 = 0;
+    for org_id in org_ids {
+        let ctx = TenantContext::for_system(org_id);
+        let count = with_tenant_tx(pool, &ctx, move |tx| {
+            Box::pin(async move {
+                let res = sqlx::query!(
+                    r#"
+                    UPDATE remediation_requests
+                    SET status = 'expired'
+                    WHERE org_id = $1
+                      AND status IN ('approved', 'dispatched')
+                      AND expires_at <= now()
+                    "#,
+                    org_id,
+                )
+                .execute(&mut **tx)
+                .await?;
+                Ok::<u64, DatabaseError>(res.rows_affected())
+            })
+        })
+        .await?;
+        total_expired = total_expired.saturating_add(count);
+    }
+
+    Ok(total_expired)
+}
+
+#[derive(Debug, Clone)]
 pub struct NewRemediationExecution<'a> {
     pub remediation_request_id: Uuid,
     pub org_id: Uuid,
@@ -711,6 +824,7 @@ pub struct NewRemediationExecution<'a> {
 #[derive(Debug, Clone)]
 pub enum RecordRemediationExecutionOutcome {
     NotFound,
+    AlreadyRecorded,
     Mismatch {
         reason: String,
     },
@@ -778,15 +892,53 @@ pub async fn record_remediation_execution(
                 return Ok(RecordRemediationExecutionOutcome::NotFound);
             };
 
-            let status_valid = matches!(existing.status.as_str(), "approved" | "dispatched");
-            if existing.agent_id != agent_id || existing.nonce != nonce || !status_valid {
+            if existing.agent_id != agent_id || existing.nonce != nonce {
                 let reason = if existing.agent_id != agent_id {
                     "agent_id mismatch"
-                } else if existing.nonce != nonce {
-                    "nonce mismatch"
                 } else {
-                    "invalid remediation_request status for execution result"
+                    "nonce mismatch"
                 };
+
+                insert_audit_log_tx(
+                    tx,
+                    &NewAuditLog {
+                        org_id,
+                        actor_type: ActorType::Agent,
+                        actor_id: Some(agent_id),
+                        action: "agent.remediation_mismatch",
+                        resource_type: "remediation_request",
+                        resource_id: &request_id.to_string(),
+                        outcome: "denied",
+                        ip_address: None,
+                        metadata: json_obj([
+                            ("reason", JsonValue::from(reason)),
+                            (
+                                "expected_agent_id",
+                                JsonValue::from(existing.agent_id.to_string()),
+                            ),
+                            ("reported_agent_id", JsonValue::from(agent_id.to_string())),
+                            (
+                                "expected_nonce",
+                                JsonValue::from(existing.nonce.to_string()),
+                            ),
+                            ("reported_nonce", JsonValue::from(nonce.to_string())),
+                            ("current_status", JsonValue::from(existing.status.as_str())),
+                        ]),
+                    },
+                )
+                .await?;
+
+                return Ok(RecordRemediationExecutionOutcome::Mismatch {
+                    reason: reason.to_string(),
+                });
+            }
+
+            if matches!(existing.status.as_str(), "succeeded" | "failed") {
+                return Ok(RecordRemediationExecutionOutcome::AlreadyRecorded);
+            }
+
+            if !matches!(existing.status.as_str(), "approved" | "dispatched") {
+                let reason = "invalid remediation_request status for execution result";
 
                 insert_audit_log_tx(
                     tx,
