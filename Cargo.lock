@@ -6,8 +6,12 @@ version = 4
 name = "aegis-agent"
 version = "0.1.0"
 dependencies = [
+ "aegis-backend",
+ "aegis-database",
  "aegis-proto",
  "anyhow",
+ "async-nats",
+ "async-trait",
  "base64 0.22.1",
  "chrono",
  "clap",
@@ -21,8 +25,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sqlx",
  "tempfile",
+ "testcontainers",
+ "testcontainers-modules",
  "thiserror 2.0.24",
+ "time",
  "tokio",
  "tokio-rustls",
  "tokio-stream",
