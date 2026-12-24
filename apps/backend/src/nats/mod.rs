@@ -7,8 +7,8 @@ pub use control_dispatcher::{
     spawn_control_dispatcher, ControlCommand, ControlCommandEnvelope, NatsControlDispatcher,
 };
 pub use publisher::{
-    AgentEventPayload, AgentRevokedEventPayload, NatsPublisher, RemediationResultEnvelope,
-    ScanChunkEnvelope, ScanEventPayload,
+    AgentEventPayload, AgentRevokedEventPayload, NatsPublisher, RemediationEventPayload,
+    RemediationResultEnvelope, ScanChunkEnvelope, ScanEventPayload,
 };
 pub use streams::provision_streams;
 pub use subjects::{

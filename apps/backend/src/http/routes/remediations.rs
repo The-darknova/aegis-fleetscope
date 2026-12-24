@@ -2,13 +2,14 @@ use std::sync::Arc;
 
 use aegis_database::repos::remediations::{
     approve_remediation_request, create_remediation_request, list_remediations,
-    reject_remediation_request, RemediationExecutionRow, RemediationRequestRow,
-    RemediationRequestWithExecutionsRow, RemediationsFilter, SignedApprovalMaterials,
+    mark_remediation_dispatched, reject_remediation_request, RemediationExecutionRow,
+    RemediationRequestRow, RemediationRequestWithExecutionsRow, RemediationsFilter,
+    SignedApprovalMaterials,
 };
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use uuid::Uuid;
 
 use crate::auth::extractors::RequireRole;
@@ -22,6 +23,7 @@ use crate::http::dto::{
 };
 use crate::http::routes::auth::validate_dto;
 use crate::http::AppState;
+use crate::nats::{ControlCommand, ControlCommandEnvelope, RemediationEventPayload};
 
 #[allow(clippy::too_many_arguments)]
 pub fn sign_remediation_approval(
@@ -184,6 +186,24 @@ pub async fn post_remediation(
     )
     .await?;
 
+    if let Some(publisher) = &state.nats_publisher {
+        let _ = publisher
+            .publish_remediation_event(
+                created.org_id,
+                &RemediationEventPayload {
+                    event_id: Uuid::new_v4(),
+                    event_type: "remediation.updated".to_string(),
+                    org_id: created.org_id,
+                    agent_id: created.agent_id,
+                    host_group_id: created.host_group_id,
+                    resource_id: created.id,
+                    status: created.status.clone(),
+                    occurred_at: Utc::now(),
+                },
+            )
+            .await;
+    }
+
     Ok((StatusCode::CREATED, Json(created.into())))
 }
 
@@ -213,7 +233,7 @@ pub async fn post_approve_remediation(
     let ttl_minutes = body.and_then(|Json(b)| b.ttl_minutes).unwrap_or(15);
 
     let signer = Arc::clone(&state.remediation_signer);
-    let approved = approve_remediation_request(
+    let mut approved = approve_remediation_request(
         &state.pool,
         auth.tenant(),
         id,
@@ -226,6 +246,48 @@ pub async fn post_approve_remediation(
     )
     .await?
     .ok_or_else(|| BackendError::NotFound(format!("remediation request {id} not found")))?;
+
+    if let Some(dispatcher) = &state.control_dispatcher {
+        let env = ControlCommandEnvelope {
+            org_id: approved.request.org_id,
+            agent_id: approved.request.agent_id,
+            command: ControlCommand::Remediation {
+                remediation_request_id: approved.request.id,
+                remediation_kind: approved.request.kind.clone(),
+                target_ref: approved.request.target_ref.clone(),
+                dry_run: approved.request.dry_run,
+                nonce: approved.request.nonce,
+                expires_at_rfc3339: approved
+                    .request
+                    .expires_at
+                    .to_rfc3339_opts(SecondsFormat::Millis, true),
+                signing_key_id: approved.signing_key_id.clone(),
+                canonical_payload: approved.canonical_payload.clone(),
+                ed25519_signature: approved.signature.clone(),
+            },
+        };
+        dispatcher.dispatch(&env).await?;
+        mark_remediation_dispatched(&state.pool, auth.tenant(), approved.request.id).await?;
+        approved.request.status = "dispatched".to_string();
+    }
+
+    if let Some(publisher) = &state.nats_publisher {
+        let _ = publisher
+            .publish_remediation_event(
+                approved.request.org_id,
+                &RemediationEventPayload {
+                    event_id: Uuid::new_v4(),
+                    event_type: "remediation.updated".to_string(),
+                    org_id: approved.request.org_id,
+                    agent_id: approved.request.agent_id,
+                    host_group_id: approved.request.host_group_id,
+                    resource_id: approved.request.id,
+                    status: approved.request.status.clone(),
+                    occurred_at: Utc::now(),
+                },
+            )
+            .await;
+    }
 
     Ok(Json(approved.request.into()))
 }
@@ -255,6 +317,24 @@ pub async fn post_reject_remediation(
     let rejected = reject_remediation_request(&state.pool, auth.tenant(), id, &body.reason)
         .await?
         .ok_or_else(|| BackendError::NotFound(format!("remediation request {id} not found")))?;
+
+    if let Some(publisher) = &state.nats_publisher {
+        let _ = publisher
+            .publish_remediation_event(
+                rejected.org_id,
+                &RemediationEventPayload {
+                    event_id: Uuid::new_v4(),
+                    event_type: "remediation.updated".to_string(),
+                    org_id: rejected.org_id,
+                    agent_id: rejected.agent_id,
+                    host_group_id: rejected.host_group_id,
+                    resource_id: rejected.id,
+                    status: rejected.status.clone(),
+                    occurred_at: Utc::now(),
+                },
+            )
+            .await;
+    }
 
     Ok(Json(rejected.into()))
 }

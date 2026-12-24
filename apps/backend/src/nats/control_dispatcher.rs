@@ -1,4 +1,6 @@
-use aegis_proto::aegis::v1::{server_message, CancelCommand, ScanCommand, ServerMessage};
+use aegis_proto::aegis::v1::{
+    server_message, CancelCommand, RemediationCommand, ScanCommand, ServerMessage,
+};
 use async_nats::jetstream;
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -22,6 +24,17 @@ pub enum ControlCommand {
         content_ref: String,
         content_sha256: Option<String>,
     },
+    Remediation {
+        remediation_request_id: Uuid,
+        remediation_kind: String,
+        target_ref: String,
+        dry_run: bool,
+        nonce: Uuid,
+        expires_at_rfc3339: String,
+        signing_key_id: String,
+        canonical_payload: Vec<u8>,
+        ed25519_signature: Vec<u8>,
+    },
     Cancel {
         command_id: Uuid,
     },
@@ -36,6 +49,8 @@ pub struct ControlCommandEnvelope {
 
 impl ControlCommandEnvelope {
     pub fn into_server_message(self) -> ServerMessage {
+        let org_id_str = self.org_id.to_string();
+        let agent_id_str = self.agent_id.to_string();
         let payload = match self.command {
             ControlCommand::Scan {
                 scan_job_id,
@@ -53,6 +68,29 @@ impl ControlCommandEnvelope {
                 profile_id,
                 content_ref,
                 content_sha256: content_sha256.unwrap_or_default(),
+            }),
+            ControlCommand::Remediation {
+                remediation_request_id,
+                remediation_kind,
+                target_ref,
+                dry_run,
+                nonce,
+                expires_at_rfc3339,
+                signing_key_id,
+                canonical_payload,
+                ed25519_signature,
+            } => server_message::Payload::Remediation(RemediationCommand {
+                remediation_request_id: remediation_request_id.to_string(),
+                org_id: org_id_str,
+                agent_id: agent_id_str,
+                kind: remediation_kind,
+                target_ref,
+                dry_run,
+                nonce: nonce.to_string(),
+                expires_at_rfc3339,
+                signing_key_id,
+                canonical_payload,
+                ed25519_signature,
             }),
             ControlCommand::Cancel { command_id } => {
                 server_message::Payload::Cancel(CancelCommand {
@@ -143,4 +181,124 @@ pub async fn spawn_control_dispatcher(
     });
 
     Ok(handle)
+}
+
+#[cfg(test)]
+mod tests {
+    use testcontainers::core::{IntoContainerPort, WaitFor};
+    use testcontainers::runners::AsyncRunner;
+    use testcontainers::{GenericImage, ImageExt};
+
+    use super::*;
+    use crate::nats::provision_streams;
+
+    #[test]
+    fn remediation_envelope_roundtrips_json_and_converts_to_server_message() {
+        let org_id = Uuid::new_v4();
+        let agent_id = Uuid::new_v4();
+        let req_id = Uuid::new_v4();
+        let nonce = Uuid::new_v4();
+        let canonical = b"aegis.remediation.v1\0test".to_vec();
+        let sig = vec![0xAB; 64];
+
+        let env = ControlCommandEnvelope {
+            org_id,
+            agent_id,
+            command: ControlCommand::Remediation {
+                remediation_request_id: req_id,
+                remediation_kind: "builtin_fixer".to_string(),
+                target_ref: "sysctl.net_ipv4_ip_forward_disable".to_string(),
+                dry_run: true,
+                nonce,
+                expires_at_rfc3339: "2026-12-24T10:00:00.000Z".to_string(),
+                signing_key_id: "kid-1".to_string(),
+                canonical_payload: canonical.clone(),
+                ed25519_signature: sig.clone(),
+            },
+        };
+
+        let bytes = serde_json::to_vec(&env).expect("serialize remediation envelope");
+        let decoded: ControlCommandEnvelope =
+            serde_json::from_slice(&bytes).expect("deserialize remediation envelope");
+
+        let server_msg = decoded.into_server_message();
+        match server_msg.payload.expect("payload") {
+            server_message::Payload::Remediation(cmd) => {
+                assert_eq!(cmd.remediation_request_id, req_id.to_string());
+                assert_eq!(cmd.org_id, org_id.to_string());
+                assert_eq!(cmd.agent_id, agent_id.to_string());
+                assert_eq!(cmd.kind, "builtin_fixer");
+                assert_eq!(cmd.target_ref, "sysctl.net_ipv4_ip_forward_disable");
+                assert!(cmd.dry_run);
+                assert_eq!(cmd.nonce, nonce.to_string());
+                assert_eq!(cmd.expires_at_rfc3339, "2026-12-24T10:00:00.000Z");
+                assert_eq!(cmd.signing_key_id, "kid-1");
+                assert_eq!(cmd.canonical_payload, canonical);
+                assert_eq!(cmd.ed25519_signature, sig);
+            }
+            other => panic!("unexpected server message payload: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn dispatches_remediation_command_to_nats_aegis_control_stream() {
+        let container = GenericImage::new("nats", "2.10-alpine")
+            .with_exposed_port(4222.tcp())
+            .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
+            .with_cmd(["-js"])
+            .start()
+            .await
+            .expect("start nats container");
+
+        let host = container.get_host().await.unwrap();
+        let port = container.get_host_port_ipv4(4222).await.unwrap();
+        let client = async_nats::connect(format!("nats://{host}:{port}"))
+            .await
+            .unwrap();
+        let js = jetstream::new(client.clone());
+        provision_streams(&js).await.unwrap();
+
+        let dispatcher = NatsControlDispatcher::new(js.clone());
+        let org_id = Uuid::new_v4();
+        let agent_id = Uuid::new_v4();
+        let req_id = Uuid::new_v4();
+        let nonce = Uuid::new_v4();
+
+        let mut sub = client
+            .subscribe(agent_commands(org_id, agent_id))
+            .await
+            .unwrap();
+
+        let env = ControlCommandEnvelope {
+            org_id,
+            agent_id,
+            command: ControlCommand::Remediation {
+                remediation_request_id: req_id,
+                remediation_kind: "oscap_rule".to_string(),
+                target_ref: "xccdf_org.ssgproject.content_rule_accounts_tmout".to_string(),
+                dry_run: false,
+                nonce,
+                expires_at_rfc3339: "2026-12-24T10:00:00.000Z".to_string(),
+                signing_key_id: "kid-1".to_string(),
+                canonical_payload: b"canonical".to_vec(),
+                ed25519_signature: vec![0x42; 64],
+            },
+        };
+        dispatcher.dispatch(&env).await.unwrap();
+
+        let msg = tokio::time::timeout(std::time::Duration::from_secs(5), sub.next())
+            .await
+            .expect("timed out waiting for control message")
+            .expect("stream message");
+        let parsed: ControlCommandEnvelope = serde_json::from_slice(&msg.payload).unwrap();
+        assert_eq!(parsed.org_id, org_id);
+        assert_eq!(parsed.agent_id, agent_id);
+        match parsed.into_server_message().payload.unwrap() {
+            server_message::Payload::Remediation(cmd) => {
+                assert_eq!(cmd.remediation_request_id, req_id.to_string());
+                assert!(!cmd.dry_run);
+            }
+            other => panic!("unexpected payload: {other:?}"),
+        }
+    }
 }
