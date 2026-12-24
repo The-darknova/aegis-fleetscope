@@ -1,6 +1,7 @@
 //! PostgreSQL + TimescaleDB persistence and RLS tenant isolation helpers.
 
 pub mod error;
+pub mod repos;
 pub mod tenant;
 
 use std::time::Duration;

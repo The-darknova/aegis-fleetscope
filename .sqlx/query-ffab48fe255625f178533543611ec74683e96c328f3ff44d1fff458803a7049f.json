@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT\n                    a.status AS agent_status,\n                    c.revoked_at,\n                    c.not_after\n                FROM agent_certificates AS c\n                INNER JOIN agents AS a ON a.id = c.agent_id AND a.org_id = c.org_id\n                WHERE c.org_id = $1\n                  AND c.agent_id = $2\n                  AND c.fingerprint_sha256 = $3\n                LIMIT 1\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "agent_status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "revoked_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 2,
+        "name": "not_after",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "ffab48fe255625f178533543611ec74683e96c328f3ff44d1fff458803a7049f"
+}

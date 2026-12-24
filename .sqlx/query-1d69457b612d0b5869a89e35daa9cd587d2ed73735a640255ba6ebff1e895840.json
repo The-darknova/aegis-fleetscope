@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                INSERT INTO agent_certificates (\n                    org_id, agent_id, serial_hex, fingerprint_sha256,\n                    issuer_kind, not_before, not_after\n                )\n                VALUES ($1, $2, $3, $4, $5, $6, $7)\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Text",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1d69457b612d0b5869a89e35daa9cd587d2ed73735a640255ba6ebff1e895840"
+}
