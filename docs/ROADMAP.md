@@ -67,7 +67,7 @@
 
 ---
 
-## Phase 5: Hybrid Auth, RBAC, REST API, SSE & OpenAPI Codegen
+## Phase 5: Hybrid Auth, RBAC, REST API, SSE & OpenAPI Codegen (COMPLETE)
 **Goal**: Complete authenticated Axum REST + SSE API and automated OpenAPI -> TypeScript client pipeline.
 - [x] Implement local auth (Argon2id, EdDSA 15m JWT, rotating hashed refresh tokens with family reuse detection)
 - [x] Implement OIDC PKCE flow (`openidconnect` crate) with org role claim mapping
@@ -94,13 +94,13 @@
 
 ---
 
-## Phase 7: Next.js 16 Dashboard, Nginx Edge & Full E2E Gate
+## Phase 7: Next.js 16 Dashboard, Nginx Edge & Full E2E Gate (COMPLETE)
 **Goal**: Production-grade Next.js 16 UI wired exclusively through `packages/api-client` + SSE, behind Nginx TLS 1.3, verified with Playwright.
-- [ ] Scaffold `apps/dashboard` (Next.js 16 App Router, React 19, TypeScript, Tailwind CSS, shadcn/ui, TanStack Query, Zod, React Hook Form)
-- [ ] Connect `packages/api-client` and SSE live invalidation hook
-- [ ] Build views: Login (Local + OIDC), Fleet Overview, Inventory & Host Groups, Compliance & Vulnerability Findings, Remediation Center, Policies & Enrollment Tokens, Org Admin & Audit Logs
-- [ ] Write `deploy/nginx/nginx.conf` (TLS 1.3, security headers, rate limiting, SSE buffering off) and `deploy/helm/` starter chart
-- [ ] Write Playwright E2E suite covering login, RBAC enforcement, enrollment token creation, scan trigger + SSE update, findings drill-down, and remediation approval
-- [ ] Run `cargo audit` and Trivy repository/container scans
+- [x] Scaffold `apps/dashboard` (Next.js 16 App Router, React 19, TypeScript, Tailwind CSS, shadcn/ui, TanStack Query, Zod, React Hook Form)
+- [x] Connect `packages/api-client` and SSE live invalidation hook
+- [x] Build views: Login (Local + OIDC), Fleet Overview, Inventory & Host Groups, Compliance & Vulnerability Findings, Remediation Center, Policies & Enrollment Tokens, Org Admin & Audit Logs
+- [x] Write `deploy/nginx/nginx.conf` (TLS 1.3, security headers, rate limiting, SSE buffering off) and `deploy/helm/` starter chart
+- [x] Write Playwright E2E suite covering login, RBAC enforcement, enrollment token creation, scan trigger + SSE update, findings drill-down, and remediation approval
+- [x] Run `cargo audit` and Trivy repository/container scans
 
 **Exit Gate**: `make dev-up && make check && make e2e` passes end-to-end with zero warnings and zero contract drift.
