@@ -1,0 +1,91 @@
+[workspace]
+resolver = "2"
+members = [
+    "packages/shared-proto",
+    "packages/database",
+    "apps/backend",
+    "apps/agent",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/danny/aegis-fleetscope"
+rust-version = "1.88"
+
+[workspace.dependencies]
+# Workspace crates
+aegis-proto = { path = "packages/shared-proto" }
+aegis-database = { path = "packages/database" }
+
+# Async & Runtime
+tokio = { version = "1.44", features = ["full"] }
+tokio-stream = "0.1"
+futures = "0.3"
+async-trait = "0.1"
+
+# gRPC & Protobuf
+tonic = { version = "0.14", features = ["transport", "tls-ring", "tls-webpki-roots"] }
+tonic-prost = "0.14"
+tonic-prost-build = "0.14"
+prost = "0.14"
+prost-types = "0.14"
+
+# HTTP / REST / OpenAPI / Validation
+axum = { version = "0.8", features = ["macros"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["trace", "cors", "request-id", "limit"] }
+utoipa = { version = "5", features = ["axum_extras", "uuid", "chrono"] }
+utoipa-axum = "0.2"
+validator = { version = "0.20", features = ["derive"] }
+
+# Database
+sqlx = { version = "0.8", default-features = false, features = [
+    "runtime-tokio",
+    "tls-rustls-ring-webpki",
+    "postgres",
+    "uuid",
+    "chrono",
+    "json",
+    "ipnetwork",
+    "macros",
+    "migrate",
+] }
+
+# Messaging
+async-nats = "0.40"
+
+# TLS & Cryptography
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "logging"] }
+rustls-pki-types = "1.11"
+rustls-pemfile = "2.2"
+rcgen = { version = "0.13", features = ["pem", "x509-parser"] }
+x509-parser = "0.17"
+ed25519-dalek = { version = "2", features = ["rand_core", "pkcs8", "pem"] }
+argon2 = "0.5"
+jsonwebtoken = "9"
+openidconnect = "4"
+sha2 = "0.10"
+hex = "0.4"
+rand = "0.8"
+
+# Serialization & Parsing
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+quick-xml = "0.37"
+
+# Types, CLI, Errors, Observability
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+# Testing
+testcontainers = "0.23"
+testcontainers-modules = { version = "0.11", features = ["postgres"] }
