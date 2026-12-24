@@ -43,13 +43,13 @@
 
 ---
 
-## Phase 3: Rust Agent Actor Runtime & Enrollment
+## Phase 3: Rust Agent Actor Runtime & Enrollment (COMPLETE)
 **Goal**: Lightweight daemon capable of enrolling, maintaining mTLS `ControlStream`, and sending heartbeats/inventory.
-- [ ] Implement agent config loader (`toml` + env overrides) and `0600` key/cert storage
-- [ ] Implement local keypair + PKCS#10 CSR generation and `Enroll` client flow
-- [ ] Implement proactive `RenewCertificate` scheduling at 70% lifetime elapsed
-- [ ] Implement Tokio Actor architecture: `ControlStream` actor with exponential backoff + jitter, bounded `mpsc` dispatch to worker actors
-- [ ] Implement periodic `Heartbeat` and `HostInventory` reporting (OS, kernel, arch, capabilities)
+- [x] Implement agent config loader (`toml` + env overrides) and `0600` key/cert storage
+- [x] Implement local keypair + PKCS#10 CSR generation and `Enroll` client flow
+- [x] Implement proactive `RenewCertificate` scheduling at 70% lifetime elapsed
+- [x] Implement Tokio Actor architecture: `ControlStream` actor with exponential backoff + jitter, bounded `mpsc` dispatch to worker actors
+- [x] Implement periodic `Heartbeat` and `HostInventory` reporting (OS, kernel, arch, capabilities)
 
 **Exit Gate**: Real backend + real agent connect locally via `make dev-up`; agent enrolls, receives cert, opens mTLS stream, heartbeats appear in PostgreSQL, and cert renewal succeeds.
 
