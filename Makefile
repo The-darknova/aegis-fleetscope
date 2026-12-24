@@ -60,8 +60,8 @@ test: ## Run unit and integration test suites
 		echo "[spec-only baseline] No apps/dashboard/package.json yet (Phase 7)."; \
 	fi
 
-e2e: ## Run end-to-end verification suite (wired in Phase 7)
-	@echo "[Phase 7 pending] E2E verification suite not yet wired."
+e2e: ## Run end-to-end verification suite inside the computer sandbox
+	@./deploy/scripts/run-e2e.sh
 
 check: lint test ## Run full verification quality gate
 	@echo "Quality gate passed."
