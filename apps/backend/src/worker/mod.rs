@@ -2,6 +2,7 @@ pub mod chunk_assembler;
 pub mod drift;
 pub mod heartbeat;
 pub mod parsers;
+pub mod remediation_ingestor;
 pub mod scan_ingestor;
 
 use std::sync::Arc;

@@ -692,3 +692,223 @@ pub async fn mark_remediation_dispatched(
     })
     .await
 }
+
+#[derive(Debug, Clone)]
+pub struct NewRemediationExecution<'a> {
+    pub remediation_request_id: Uuid,
+    pub org_id: Uuid,
+    pub agent_id: Uuid,
+    pub nonce: Uuid,
+    pub dry_run: bool,
+    pub exit_code: i32,
+    pub changed: bool,
+    pub output_summary: &'a str,
+    pub output_sha256: &'a str,
+    pub started_at: DateTime<Utc>,
+    pub completed_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub enum RecordRemediationExecutionOutcome {
+    NotFound,
+    Mismatch {
+        reason: String,
+    },
+    Recorded {
+        execution: RemediationExecutionRow,
+        host_group_id: Option<Uuid>,
+        new_status: String,
+    },
+}
+
+pub async fn record_remediation_execution(
+    pool: &PgPool,
+    ctx: &TenantContext,
+    input: &NewRemediationExecution<'_>,
+) -> Result<RecordRemediationExecutionOutcome> {
+    let org_id = ctx.org_id;
+    let request_id = input.remediation_request_id;
+    let agent_id = input.agent_id;
+    let nonce = input.nonce;
+    let dry_run = input.dry_run;
+    let exit_code = input.exit_code;
+    let changed = input.changed;
+    let output_summary = input.output_summary.to_string();
+    let output_sha256 = input.output_sha256.to_string();
+    let started_at = input.started_at;
+    let completed_at = input.completed_at;
+
+    with_tenant_tx(pool, ctx, move |tx| {
+        Box::pin(async move {
+            let existing = sqlx::query!(
+                r#"
+                SELECT rr.id, rr.agent_id, rr.nonce, rr.status, a.host_group_id
+                FROM remediation_requests rr
+                JOIN agents a ON a.org_id = rr.org_id AND a.id = rr.agent_id
+                WHERE rr.org_id = $1 AND rr.id = $2
+                LIMIT 1
+                FOR UPDATE OF rr
+                "#,
+                org_id,
+                request_id,
+            )
+            .fetch_optional(&mut **tx)
+            .await?;
+
+            let Some(existing) = existing else {
+                insert_audit_log_tx(
+                    tx,
+                    &NewAuditLog {
+                        org_id,
+                        actor_type: ActorType::Agent,
+                        actor_id: Some(agent_id),
+                        action: "agent.remediation_mismatch",
+                        resource_type: "remediation_request",
+                        resource_id: &request_id.to_string(),
+                        outcome: "denied",
+                        ip_address: None,
+                        metadata: json_obj([
+                            ("reason", JsonValue::from("unknown remediation_request_id")),
+                            ("reported_agent_id", JsonValue::from(agent_id.to_string())),
+                            ("reported_nonce", JsonValue::from(nonce.to_string())),
+                        ]),
+                    },
+                )
+                .await?;
+                return Ok(RecordRemediationExecutionOutcome::NotFound);
+            };
+
+            let status_valid = matches!(existing.status.as_str(), "approved" | "dispatched");
+            if existing.agent_id != agent_id || existing.nonce != nonce || !status_valid {
+                let reason = if existing.agent_id != agent_id {
+                    "agent_id mismatch"
+                } else if existing.nonce != nonce {
+                    "nonce mismatch"
+                } else {
+                    "invalid remediation_request status for execution result"
+                };
+
+                insert_audit_log_tx(
+                    tx,
+                    &NewAuditLog {
+                        org_id,
+                        actor_type: ActorType::Agent,
+                        actor_id: Some(agent_id),
+                        action: "agent.remediation_mismatch",
+                        resource_type: "remediation_request",
+                        resource_id: &request_id.to_string(),
+                        outcome: "denied",
+                        ip_address: None,
+                        metadata: json_obj([
+                            ("reason", JsonValue::from(reason)),
+                            (
+                                "expected_agent_id",
+                                JsonValue::from(existing.agent_id.to_string()),
+                            ),
+                            ("reported_agent_id", JsonValue::from(agent_id.to_string())),
+                            (
+                                "expected_nonce",
+                                JsonValue::from(existing.nonce.to_string()),
+                            ),
+                            ("reported_nonce", JsonValue::from(nonce.to_string())),
+                            ("current_status", JsonValue::from(existing.status.as_str())),
+                        ]),
+                    },
+                )
+                .await?;
+
+                return Ok(RecordRemediationExecutionOutcome::Mismatch {
+                    reason: reason.to_string(),
+                });
+            }
+
+            let new_status = if exit_code == 0 {
+                "succeeded"
+            } else {
+                "failed"
+            };
+
+            let exec_row = sqlx::query!(
+                r#"
+                INSERT INTO remediation_executions (
+                    org_id, remediation_request_id, agent_id, dry_run,
+                    exit_code, changed, output_summary, output_sha256,
+                    started_at, completed_at
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                RETURNING
+                    id, org_id, remediation_request_id, agent_id,
+                    dry_run, exit_code, changed, output_summary,
+                    output_sha256, started_at, completed_at
+                "#,
+                org_id,
+                request_id,
+                agent_id,
+                dry_run,
+                exit_code,
+                changed,
+                output_summary,
+                output_sha256,
+                started_at,
+                completed_at,
+            )
+            .fetch_one(&mut **tx)
+            .await?;
+
+            sqlx::query!(
+                r#"
+                UPDATE remediation_requests
+                SET status = $3
+                WHERE org_id = $1 AND id = $2
+                "#,
+                org_id,
+                request_id,
+                new_status,
+            )
+            .execute(&mut **tx)
+            .await?;
+
+            let audit_outcome = if exit_code == 0 { "success" } else { "failure" };
+            insert_audit_log_tx(
+                tx,
+                &NewAuditLog {
+                    org_id,
+                    actor_type: ActorType::Agent,
+                    actor_id: Some(agent_id),
+                    action: "remediation.executed",
+                    resource_type: "remediation_request",
+                    resource_id: &request_id.to_string(),
+                    outcome: audit_outcome,
+                    ip_address: None,
+                    metadata: json_obj([
+                        ("execution_id", JsonValue::from(exec_row.id.to_string())),
+                        ("dry_run", JsonValue::from(dry_run)),
+                        ("exit_code", JsonValue::from(exit_code)),
+                        ("changed", JsonValue::from(changed)),
+                        ("output_sha256", JsonValue::from(output_sha256.as_str())),
+                    ]),
+                },
+            )
+            .await?;
+
+            Ok(RecordRemediationExecutionOutcome::Recorded {
+                execution: RemediationExecutionRow {
+                    id: exec_row.id,
+                    org_id: exec_row.org_id,
+                    remediation_request_id: exec_row.remediation_request_id,
+                    agent_id: exec_row.agent_id,
+                    dry_run: exec_row.dry_run,
+                    exit_code: exec_row.exit_code,
+                    changed: exec_row.changed,
+                    output_summary: exec_row.output_summary,
+                    output_sha256: exec_row.output_sha256,
+                    started_at: exec_row.started_at,
+                    completed_at: exec_row.completed_at,
+                },
+                host_group_id: existing.host_group_id,
+                new_status: new_status.to_string(),
+            })
+        })
+    })
+    .await
+}

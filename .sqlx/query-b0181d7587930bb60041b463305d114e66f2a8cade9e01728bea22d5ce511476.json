@@ -1,0 +1,91 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                INSERT INTO remediation_executions (\n                    org_id, remediation_request_id, agent_id, dry_run,\n                    exit_code, changed, output_summary, output_sha256,\n                    started_at, completed_at\n                )\n                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)\n                RETURNING\n                    id, org_id, remediation_request_id, agent_id,\n                    dry_run, exit_code, changed, output_summary,\n                    output_sha256, started_at, completed_at\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "remediation_request_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 3,
+        "name": "agent_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 4,
+        "name": "dry_run",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 5,
+        "name": "exit_code",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 6,
+        "name": "changed",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 7,
+        "name": "output_summary",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "output_sha256",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "started_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 10,
+        "name": "completed_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Bool",
+        "Int4",
+        "Bool",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b0181d7587930bb60041b463305d114e66f2a8cade9e01728bea22d5ce511476"
+}

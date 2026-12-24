@@ -18,6 +18,7 @@ use aegis_backend::pki::internal_ca::InternalCaIssuer;
 use aegis_backend::pki::CertificateIssuer;
 use aegis_backend::seed::run_dev_seed;
 use aegis_backend::worker::heartbeat::{run_heartbeat_worker, run_stale_agent_reaper};
+use aegis_backend::worker::remediation_ingestor::run_remediations_worker;
 use aegis_backend::worker::run_scans_worker;
 use aegis_backend::worker::scan_ingestor::DbScanIngestHandler;
 use anyhow::Context;
@@ -241,13 +242,20 @@ async fn main() -> anyhow::Result<()> {
                 let _ = shutdown_tx.send(true);
             });
 
+            let publisher = NatsPublisher::new(js.clone());
             let scan_handler = Arc::new(DbScanIngestHandler::new(
                 pool.clone(),
-                Some(NatsPublisher::new(js.clone())),
+                Some(publisher.clone()),
             ));
 
             tokio::try_join!(
                 run_scans_worker(js.clone(), scan_handler, shutdown_rx.clone()),
+                run_remediations_worker(
+                    js.clone(),
+                    pool.clone(),
+                    Some(publisher),
+                    shutdown_rx.clone()
+                ),
                 run_heartbeat_worker(js, pool.clone(), shutdown_rx.clone()),
                 run_stale_agent_reaper(
                     pool,
