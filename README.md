@@ -4,7 +4,18 @@ Open-source, multi-tenant, cloud-native compliance and security platform for Lin
 
 **Core principle: do not reinvent the scanner.** Aegis FleetScope provides high-performance orchestration, mTLS telemetry ingestion, drift tracking, human-approved remediation, and visualization on top of OpenSCAP and Trivy.
 
-> **Clean Restart (v3.0)**: This repository is currently at **Phase 0 (Spec & Architecture Foundation)**. The legacy v2 implementation (FastAPI + Go + Vite) is preserved on git tag `legacy-v2`.
+> **v3.0 Complete**: Phases 1 through 7 of [docs/ROADMAP.md](./docs/ROADMAP.md) are implemented and verified (Rust backend + agent, PostgreSQL/TimescaleDB RLS, NATS JetStream, signed remediation, Next.js 16 dashboard, Nginx TLS 1.3 edge, Helm chart, and sandboxed Playwright E2E). The legacy v2 implementation (FastAPI + Go + Vite) is preserved on git tag `legacy-v2`.
+
+## Quick Start
+
+```bash
+cp .env.example .env
+make dev-up                                       # Generate dev certs, start PG/TimescaleDB + NATS, apply migrations
+AEGIS_ENV=dev cargo run -p aegis-backend -- seed  # Seed dev org, owner, host group, and enrollment token
+make help                                         # View all workspace targets
+```
+
+See [docs/INSTALLATION.md](./docs/INSTALLATION.md) for local, Docker Compose, Kubernetes (Helm), and Linux agent installation, and [docs/MANAGEMENT.md](./docs/MANAGEMENT.md) for day-2 operations, key rotation, backups, and troubleshooting.
 
 ## Architecture Overview
 
@@ -19,6 +30,8 @@ Open-source, multi-tenant, cloud-native compliance and security platform for Lin
 
 | Document | Contents |
 | :--- | :--- |
+| [docs/INSTALLATION.md](./docs/INSTALLATION.md) | Installation guide (local dev, Docker Compose, Kubernetes/Helm, Linux agent, config reference) |
+| [docs/MANAGEMENT.md](./docs/MANAGEMENT.md) | Day-2 management guide (CLI, RBAC/OIDC, fleet, remediation, key rotation, backups, runbook) |
 | [AGENTS.md](./AGENTS.md) | Cross-tool agent operating manual (source of truth) |
 | [docs/SPEC.md](./docs/SPEC.md) | Full v3.0 Engineering Specification |
 | [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | System topology, sequence diagrams, and RLS lifecycle |
@@ -31,8 +44,8 @@ Open-source, multi-tenant, cloud-native compliance and security platform for Lin
 ## Getting Started (For Agents & Contributors)
 
 1. Read [AGENTS.md](./AGENTS.md) and all rules in [.agents/rules/](./.agents/rules/).
-2. Follow [.agents/skills/phase-execution/SKILL.md](./.agents/skills/phase-execution/SKILL.md) starting with **Phase 1** in [docs/ROADMAP.md](./docs/ROADMAP.md).
-3. Run `make help` to view workspace commands.
+2. Follow [docs/INSTALLATION.md](./docs/INSTALLATION.md) to bring up the local environment.
+3. Run `make help` to view workspace commands (`make check`, `make codegen`, `make e2e`).
 
 ## License
 

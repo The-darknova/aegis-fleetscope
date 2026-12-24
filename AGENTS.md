@@ -4,7 +4,7 @@ Aegis FleetScope is an open-source, multi-tenant, cloud-native compliance and se
 
 This file is the **single cross-tool source of truth** for Antigravity/Gemini, Claude Code, and Codex. Tool-specific bridges (`GEMINI.md`, `CLAUDE.md`) stay thin and must not duplicate rules from this file.
 
-> **Current Status**: Spec-only clean restart baseline (Phase 0 complete). Legacy v2 (FastAPI + Go + Vite) is archived at git tag `legacy-v2`. No application code exists yet; start execution at Phase 1 in [docs/ROADMAP.md](./docs/ROADMAP.md).
+> **Current Status**: v3.0 Phases 1 through 7 complete (verified with unit/integration tests, OpenAPI/TS codegen, `cargo audit`, Trivy scans, and sandboxed Playwright E2E). Legacy v2 (FastAPI + Go + Vite) is archived at git tag `legacy-v2`. See [docs/ROADMAP.md](./docs/ROADMAP.md) for completion history.
 
 ## Tech Stack (Locked Decisions)
 
@@ -74,7 +74,9 @@ Read these in order before modifying or creating code:
    - [.agents/rules/04-testing-and-verification.md](./.agents/rules/04-testing-and-verification.md)
 2. Phase execution workflow:
    - [.agents/skills/phase-execution/SKILL.md](./.agents/skills/phase-execution/SKILL.md)
-3. Specifications & Architecture:
+3. Specifications, Operations & Architecture:
+   - [docs/INSTALLATION.md](./docs/INSTALLATION.md)
+   - [docs/MANAGEMENT.md](./docs/MANAGEMENT.md)
    - [docs/SPEC.md](./docs/SPEC.md)
    - [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)
    - [docs/DATA_MODEL.md](./docs/DATA_MODEL.md)
