@@ -35,8 +35,12 @@ pub fn compute_compliance_drift(
     report: ParsedOpenScapReport,
     prior: Option<&PriorScanSnapshot>,
 ) -> ComplianceDriftResult {
-    let previous_score = prior.and_then(|p| p.score);
-    let score_delta = previous_score.map(|prev| report.score - prev);
+    let current_score = report.score.is_finite().then_some(report.score);
+    let previous_score = prior.and_then(|p| p.score).filter(|s| s.is_finite());
+    let score_delta = match (current_score, previous_score) {
+        (Some(curr), Some(prev)) => Some(curr - prev),
+        _ => None,
+    };
 
     let prior_map: Option<HashMap<&str, &str>> = prior.map(|p| {
         p.compliance_findings
@@ -47,9 +51,13 @@ pub fn compute_compliance_drift(
 
     let mut drift_new_failures = 0i32;
     let mut drift_resolved = 0i32;
+    let mut seen_rules: HashSet<String> = HashSet::with_capacity(report.findings.len());
     let mut out = Vec::with_capacity(report.findings.len());
 
     for f in report.findings {
+        if !seen_rules.insert(f.rule_id.clone()) {
+            continue;
+        }
         let drift_state = match &prior_map {
             None => {
                 if is_fail_status(&f.result) {
@@ -119,6 +127,9 @@ pub fn compute_vulnerability_drift(
     let mut out = Vec::with_capacity(report.findings.len());
 
     for f in report.findings {
+        if !current_keys.insert((f.vuln_id.clone(), f.target.clone(), f.package_name.clone())) {
+            continue;
+        }
         let key_ref = (
             f.vuln_id.as_str(),
             f.target.as_str(),
@@ -131,7 +142,6 @@ pub fn compute_vulnerability_drift(
             "unchanged"
         };
 
-        current_keys.insert((f.vuln_id.clone(), f.target.clone(), f.package_name.clone()));
         out.push(NewVulnerabilityFinding {
             vuln_id: f.vuln_id,
             finding_kind: f.finding_kind,
@@ -354,5 +364,79 @@ mod tests {
         assert_eq!(res.findings[1].drift_state, "new");
         assert_eq!(res.findings[2].drift_state, "resolved");
         assert_eq!(res.findings[2].vuln_id, "CVE-2");
+    }
+
+    #[test]
+    fn deduplicates_duplicate_findings_and_guards_non_finite_scores() {
+        let report = ParsedOpenScapReport {
+            score: f32::NAN,
+            passed_count: 0,
+            failed_count: 2,
+            critical_count: 0,
+            high_count: 2,
+            medium_count: 0,
+            low_count: 0,
+            findings: vec![
+                ParsedComplianceFinding {
+                    rule_id: "dup-rule".into(),
+                    title: "Dup".into(),
+                    severity: "high".into(),
+                    result: "fail".into(),
+                    remediation_available: false,
+                    fixer_id: None,
+                },
+                ParsedComplianceFinding {
+                    rule_id: "dup-rule".into(),
+                    title: "Dup".into(),
+                    severity: "high".into(),
+                    result: "fail".into(),
+                    remediation_available: false,
+                    fixer_id: None,
+                },
+            ],
+        };
+        let prior = PriorScanSnapshot {
+            scan_result_id: Uuid::new_v4(),
+            score: Some(f32::INFINITY),
+            compliance_findings: Vec::new(),
+            vulnerability_findings: Vec::new(),
+        };
+        let comp = compute_compliance_drift(report, Some(&prior));
+        assert_eq!(comp.previous_score, None);
+        assert_eq!(comp.score_delta, None);
+        assert_eq!(comp.findings.len(), 1);
+        assert_eq!(comp.drift_new_failures, 1);
+
+        let trivy = ParsedTrivyReport {
+            critical_count: 2,
+            high_count: 0,
+            medium_count: 0,
+            low_count: 0,
+            findings: vec![
+                ParsedVulnerabilityFinding {
+                    vuln_id: "CVE-DUP".into(),
+                    finding_kind: "vulnerability".into(),
+                    target: "img".into(),
+                    package_name: "pkg".into(),
+                    installed_version: "1".into(),
+                    fixed_version: None,
+                    severity: "critical".into(),
+                    title: "Dup".into(),
+                },
+                ParsedVulnerabilityFinding {
+                    vuln_id: "CVE-DUP".into(),
+                    finding_kind: "vulnerability".into(),
+                    target: "img".into(),
+                    package_name: "pkg".into(),
+                    installed_version: "1".into(),
+                    fixed_version: None,
+                    severity: "critical".into(),
+                    title: "Dup".into(),
+                },
+            ],
+        };
+        let v_res = compute_vulnerability_drift(trivy, None);
+        assert_eq!(v_res.findings.len(), 1);
+        assert_eq!(v_res.drift_new_failures, 1);
     }
 }

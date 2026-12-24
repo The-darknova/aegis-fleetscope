@@ -1,8 +1,9 @@
+use aegis_database::repos::fleet::{insert_audit_log, NewAuditLog};
 use aegis_database::repos::scans::{
     get_scan_job, lookup_latest_prior_scan, mark_scan_job_failed, mark_scan_job_ingesting,
     persist_completed_scan, CompletedScanInsert,
 };
-use aegis_database::{PgPool, TenantContext};
+use aegis_database::{ActorType, PgPool, TenantContext};
 use async_trait::async_trait;
 use chrono::Utc;
 use uuid::Uuid;
@@ -65,6 +66,40 @@ impl ScanIngestHandler for DbScanIngestHandler {
             );
             return Ok(());
         };
+
+        if job.agent_id != scan.agent_id || job.engine != scan.engine {
+            tracing::warn!(
+                org_id = %scan.org_id,
+                scan_job_id = %scan.scan_job_id,
+                job_agent_id = %job.agent_id,
+                scan_agent_id = %scan.agent_id,
+                job_engine = %job.engine,
+                scan_engine = %scan.engine,
+                "rejecting assembled scan with mismatched agent_id or engine"
+            );
+            let _ = insert_audit_log(
+                &self.pool,
+                &ctx,
+                &NewAuditLog {
+                    org_id: scan.org_id,
+                    actor_type: ActorType::Agent,
+                    actor_id: Some(scan.agent_id),
+                    action: "agent.scan_job_mismatch",
+                    resource_type: "scan_job",
+                    resource_id: &scan.scan_job_id.to_string(),
+                    outcome: "denied",
+                    ip_address: None,
+                    metadata: serde_json::json!({
+                        "job_agent_id": job.agent_id,
+                        "scan_agent_id": scan.agent_id,
+                        "job_engine": job.engine,
+                        "scan_engine": scan.engine,
+                    }),
+                },
+            )
+            .await;
+            return Ok(());
+        }
 
         mark_scan_job_ingesting(&self.pool, &ctx, scan.scan_job_id).await?;
         self.emit_scan_event(
@@ -246,15 +281,51 @@ impl ScanIngestHandler for DbScanIngestHandler {
         reason: &str,
     ) -> Result<(), BackendError> {
         let ctx = TenantContext::for_agent(org_id, agent_id);
-        let host_group_id = get_scan_job(&self.pool, &ctx, scan_job_id)
-            .await?
-            .and_then(|j| j.host_group_id);
+        let Some(job) = get_scan_job(&self.pool, &ctx, scan_job_id).await? else {
+            tracing::warn!(
+                %org_id,
+                %scan_job_id,
+                "ignoring scan failure for unknown scan_job_id"
+            );
+            return Ok(());
+        };
+        if job.agent_id != agent_id {
+            tracing::warn!(
+                %org_id,
+                %scan_job_id,
+                job_agent_id = %job.agent_id,
+                %agent_id,
+                "rejecting scan failure for mismatched agent_id"
+            );
+            let _ = insert_audit_log(
+                &self.pool,
+                &ctx,
+                &NewAuditLog {
+                    org_id,
+                    actor_type: ActorType::Agent,
+                    actor_id: Some(agent_id),
+                    action: "agent.scan_job_mismatch",
+                    resource_type: "scan_job",
+                    resource_id: &scan_job_id.to_string(),
+                    outcome: "denied",
+                    ip_address: None,
+                    metadata: serde_json::json!({
+                        "job_agent_id": job.agent_id,
+                        "scan_agent_id": agent_id,
+                        "reason": reason,
+                    }),
+                },
+            )
+            .await;
+            return Ok(());
+        }
+
         mark_scan_job_failed(&self.pool, &ctx, scan_job_id, reason).await?;
         self.emit_scan_event(
             "scan.status_changed",
             org_id,
             agent_id,
-            host_group_id,
+            job.host_group_id,
             scan_job_id,
             "failed",
         )

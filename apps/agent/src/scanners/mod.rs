@@ -310,4 +310,70 @@ mod tests {
             other => panic!("unexpected payload: {other:?}"),
         }
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn execute_and_stream_scan_runs_end_to_end_and_cleans_up_temp_output() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let state_dir = dir.path().join("state");
+        let ds_path = dir.path().join("ssg.xml");
+        std::fs::write(&ds_path, b"<Benchmark/>").unwrap();
+        let ds_sha = hex::encode(Sha256::digest(b"<Benchmark/>"));
+
+        let large_arf = vec![b'X'; SCAN_CHUNK_SIZE + 512];
+        let expected_sha = hex::encode(Sha256::digest(&large_arf));
+        let arf_source = dir.path().join("source-arf.bin");
+        std::fs::write(&arf_source, &large_arf).unwrap();
+
+        let oscap_bin = dir.path().join("mock-oscap.py");
+        let script = format!(
+            "#!/usr/bin/env python3\nimport shutil, sys\nargs = sys.argv[1:]\nout = args[args.index('--results-arf') + 1]\nshutil.copyfile('{}', out)\nsys.exit(2)\n",
+            arf_source.display()
+        );
+        std::fs::write(&oscap_bin, script).unwrap();
+        std::fs::set_permissions(&oscap_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let cfg = AgentConfig {
+            state_dir: state_dir.clone(),
+            oscap_bin,
+            ..Default::default()
+        };
+
+        let (tx, mut rx) = mpsc::channel(16);
+        execute_and_stream_scan(
+            &cfg,
+            ScanCommand {
+                scan_job_id: "job-stream-e2e".to_string(),
+                policy_id: "pol-1".to_string(),
+                engine: "openscap".to_string(),
+                target_type: "host".to_string(),
+                profile_id: "cis".to_string(),
+                content_ref: ds_path.to_str().unwrap().to_string(),
+                content_sha256: ds_sha,
+            },
+            &tx,
+        )
+        .await
+        .expect("execute_and_stream_scan succeeds");
+
+        let mut chunks = Vec::new();
+        while let Ok(msg) = rx.try_recv() {
+            if let Some(agent_message::Payload::ScanChunk(c)) = msg.payload {
+                chunks.push(c);
+            }
+        }
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0].seq, 0);
+        assert!(!chunks[0].is_final);
+        assert_eq!(chunks[0].data.len(), SCAN_CHUNK_SIZE);
+        assert_eq!(chunks[1].seq, 1);
+        assert!(chunks[1].is_final);
+        assert_eq!(chunks[1].data.len(), 512);
+        assert_eq!(chunks[1].sha256_total, expected_sha);
+
+        // Temp ARF output must be cleaned up after streaming
+        assert!(!state_dir.join("scans/arf-job-stream-e2e.xml").exists());
+    }
 }

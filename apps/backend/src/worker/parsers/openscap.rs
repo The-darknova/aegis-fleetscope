@@ -192,6 +192,11 @@ pub fn parse_openscap_arf(xml_bytes: &[u8]) -> Result<ParsedOpenScapReport, Back
                     current_result_status = normalize_xccdf_result(&text);
                 } else if in_score {
                     if let Ok(parsed) = text.trim().parse::<f32>() {
+                        if !parsed.is_finite() {
+                            return Err(BackendError::BadRequest(
+                                "OpenSCAP score must be a finite number".to_string(),
+                            ));
+                        }
                         explicit_score = Some(parsed.clamp(0.0, 100.0));
                     }
                 }
@@ -355,5 +360,24 @@ mod tests {
     fn rejects_malformed_xml() {
         let err = parse_openscap_arf(b"<not-closed").unwrap_err();
         assert!(matches!(err, BackendError::BadRequest(_)));
+    }
+
+    #[test]
+    fn rejects_non_finite_score() {
+        let xml = br#"
+<TestResult id="t1">
+  <rule-result idref="rule-1" severity="high"><result>pass</result></rule-result>
+  <score maximum="100">NaN</score>
+</TestResult>"#;
+        let err = parse_openscap_arf(xml).unwrap_err();
+        assert!(matches!(err, BackendError::BadRequest(_)));
+
+        let inf_xml = br#"
+<TestResult id="t1">
+  <rule-result idref="rule-1" severity="high"><result>pass</result></rule-result>
+  <score maximum="100">inf</score>
+</TestResult>"#;
+        let err_inf = parse_openscap_arf(inf_xml).unwrap_err();
+        assert!(matches!(err_inf, BackendError::BadRequest(_)));
     }
 }

@@ -163,10 +163,18 @@ pub async fn run_scans_worker(
                         engine,
                         reason,
                     } => {
-                        let _ = handler
+                        match handler
                             .on_scan_failed(org_id, agent_id, scan_job_id, &engine, &reason)
-                            .await;
-                        let _ = msg.ack().await;
+                            .await
+                        {
+                            Ok(()) => {
+                                let _ = msg.ack().await;
+                            }
+                            Err(err) => {
+                                tracing::error!(error = %err, "scan failure handler failed; naking");
+                                let _ = msg.ack_with(AckKind::Nak(None)).await;
+                            }
+                        }
                     }
                 }
             }
