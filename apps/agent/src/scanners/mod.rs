@@ -1,4 +1,5 @@
 pub mod openscap;
+pub mod trivy;
 
 use std::path::PathBuf;
 use thiserror::Error;
