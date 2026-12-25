@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Search, Wrench } from "lucide-react";
+import { FileWarning, Search, ShieldAlert, Wrench } from "lucide-react";
 import {
   useAgents,
   useComplianceFindings,
@@ -56,6 +56,9 @@ import {
   createRemediationSchema,
   type CreateRemediationFormValues,
 } from "@/lib/schemas";
+import { cn } from "@/lib/utils";
+
+const PASS_TARGET = 90;
 
 export function FindingsView() {
   const { client, hasRole, isAuthenticated } = useAppSession();
@@ -127,7 +130,8 @@ export function FindingsView() {
       });
       setRemediateTarget(null);
     },
-    onError: (err) => setFeedback({ kind: "error", message: formatApiError(err) }),
+    onError: (err) =>
+      setFeedback({ kind: "error", message: formatApiError(err) }),
   });
 
   const openRemediationForFinding = (
@@ -158,6 +162,80 @@ export function FindingsView() {
       : true,
   );
 
+  // Real-data-driven severity summary counts across visible compliance + vulnerability findings
+  const severityCounts = React.useMemo(() => {
+    const counts = { critical: 0, high: 0, medium: 0, low: 0 };
+    for (const item of complianceItems) {
+      const sev = item.severity.toLowerCase();
+      if (sev in counts) counts[sev as keyof typeof counts] += 1;
+    }
+    for (const item of vulnItems) {
+      const sev = item.severity.toLowerCase();
+      if (sev in counts) counts[sev as keyof typeof counts] += 1;
+    }
+    return counts;
+  }, [complianceItems, vulnItems]);
+
+  // Real-data-driven compliance gap bars (pass rate + remediable coverage)
+  const complianceTotal = complianceItems.length;
+  const compliancePassCount = complianceItems.filter(
+    (c) => c.result.toLowerCase() === "pass",
+  ).length;
+  const complianceFailCount = complianceItems.filter(
+    (c) => c.result.toLowerCase() === "fail",
+  ).length;
+  const remediableFailCount = complianceItems.filter(
+    (c) => c.result.toLowerCase() === "fail" && Boolean(c.fixer_id),
+  ).length;
+
+  const passRatePct =
+    complianceTotal > 0
+      ? Math.round((compliancePassCount / complianceTotal) * 100)
+      : 0;
+  const remediablePct =
+    complianceFailCount > 0
+      ? Math.round((remediableFailCount / complianceFailCount) * 100)
+      : 100;
+
+  const severityCards = [
+    {
+      key: "critical",
+      label: "Critical",
+      count: severityCounts.critical,
+      dotColor: "var(--destructive)",
+      textClass: "text-[var(--destructive-text)]",
+      borderClass: "border-[var(--destructive-border)]",
+      bgClass: "bg-[var(--destructive-soft)]",
+    },
+    {
+      key: "high",
+      label: "High",
+      count: severityCounts.high,
+      dotColor: "var(--ember)",
+      textClass: "text-[var(--ember-text)]",
+      borderClass: "border-[var(--ember-border)]",
+      bgClass: "bg-[var(--ember-soft)]",
+    },
+    {
+      key: "medium",
+      label: "Medium",
+      count: severityCounts.medium,
+      dotColor: "var(--warning)",
+      textClass: "text-[var(--warning-text)]",
+      borderClass: "border-[var(--warning-border)]",
+      bgClass: "bg-[var(--warning-soft)]",
+    },
+    {
+      key: "low",
+      label: "Low",
+      count: severityCounts.low,
+      dotColor: "var(--info)",
+      textClass: "text-[var(--info-text)]",
+      borderClass: "border-[var(--info-border)]",
+      bgClass: "bg-[var(--info-soft)]",
+    },
+  ];
+
   return (
     <AppShell
       title="Compliance & Vulnerability Findings"
@@ -175,6 +253,132 @@ export function FindingsView() {
         </Alert>
       ) : null}
 
+      {/* Obsidian Path Severity Summary Strip */}
+      <section
+        aria-label="Severity summary"
+        className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+      >
+        {severityCards.map((sev) => {
+          const active = severityFilter === sev.key;
+          return (
+            <button
+              key={sev.key}
+              type="button"
+              onClick={() =>
+                setSeverityFilter(active ? "all" : sev.key)
+              }
+              className={cn(
+                "flex items-center justify-between rounded-xl border p-3.5 text-left transition-colors cursor-pointer",
+                active
+                  ? cn(sev.borderClass, sev.bgClass)
+                  : "border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)]",
+              )}
+            >
+              <div className="flex items-center gap-2.5">
+                <span
+                  className="inline-block h-2.5 w-2.5 rounded-full"
+                  style={{ backgroundColor: sev.dotColor }}
+                  aria-hidden="true"
+                />
+                <div>
+                  <p className="text-xs font-medium text-[var(--muted)]">
+                    {sev.label} Severity
+                  </p>
+                  <p
+                    className={cn(
+                      "mt-0.5 font-mono-tabular text-xl font-bold",
+                      sev.count > 0 ? sev.textClass : "text-[var(--foreground)]",
+                    )}
+                  >
+                    {sev.count}
+                  </p>
+                </div>
+              </div>
+              <Badge variant="mono">
+                {active ? "Filtered" : "Filter"}
+              </Badge>
+            </button>
+          );
+        })}
+      </section>
+
+      {/* Open Compliance Gap Bars with Target Ticks */}
+      {complianceTotal > 0 ? (
+        <div className="mb-6 grid gap-4 md:grid-cols-2">
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-[var(--foreground)]">
+                OpenSCAP Rule Pass Rate
+              </span>
+              <span className="font-mono-tabular text-[var(--muted)]">
+                <strong className="text-[var(--foreground)]">
+                  {passRatePct}%
+                </strong>{" "}
+                / Target {PASS_TARGET}%
+              </span>
+            </div>
+            <div className="mt-2.5 threshold-track" aria-hidden="true">
+              <div
+                className="threshold-fill"
+                style={{
+                  width: `${passRatePct}%`,
+                  backgroundColor:
+                    passRatePct >= PASS_TARGET
+                      ? "var(--success)"
+                      : passRatePct >= 70
+                        ? "var(--ember)"
+                        : "var(--destructive)",
+                }}
+              />
+              <div
+                className="threshold-tick"
+                style={{ left: `${PASS_TARGET}%` }}
+              />
+            </div>
+            <div className="mt-2 flex items-center justify-between text-[11px] text-[var(--muted)]">
+              <span>
+                {compliancePassCount} passed / {complianceFailCount} failed
+              </span>
+              <span className="font-mono">{complianceTotal} visible rules</span>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-[var(--foreground)]">
+                Allowlisted Fixer Coverage (Failed Rules)
+              </span>
+              <span className="font-mono-tabular text-[var(--muted)]">
+                <strong className="text-[var(--foreground)]">
+                  {remediablePct}%
+                </strong>{" "}
+                auto-fixable
+              </span>
+            </div>
+            <div className="mt-2.5 threshold-track" aria-hidden="true">
+              <div
+                className="threshold-fill"
+                style={{
+                  width: `${remediablePct}%`,
+                  backgroundColor: "var(--ember)",
+                }}
+              />
+              <div className="threshold-tick" style={{ left: "80%" }} />
+            </div>
+            <div className="mt-2 flex items-center justify-between text-[11px] text-[var(--muted)]">
+              <span>
+                {remediableFailCount} of {complianceFailCount} failures have
+                built-in fixers
+              </span>
+              <span className="font-mono text-[var(--ember-text)]">
+                Ed25519 Ready
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Filter Bar */}
       <Card className="mb-6">
         <CardContent className="pt-5">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -183,7 +387,7 @@ export function FindingsView() {
                 Search rule or CVE
               </Label>
               <Search
-                className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[var(--muted)]"
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted)]"
                 aria-hidden="true"
               />
               <Input
@@ -267,15 +471,30 @@ export function FindingsView() {
         <TabsContent value="compliance">
           <Card>
             <CardHeader>
-              <CardTitle>OpenSCAP Compliance Findings</CardTitle>
-              <CardDescription>
-                Click any finding to inspect rule details or request remediation.
-              </CardDescription>
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="flex items-center gap-2">
+                    <FileWarning
+                      className="h-4 w-4 text-[var(--ember)]"
+                      aria-hidden="true"
+                    />
+                    <span>OpenSCAP Compliance Findings</span>
+                  </CardTitle>
+                  <CardDescription>
+                    Click any finding to inspect rule details or request
+                    remediation.
+                  </CardDescription>
+                </div>
+                <Badge variant="mono">
+                  {complianceQuery.data?.total ?? complianceItems.length} total
+                </Badge>
+              </div>
             </CardHeader>
             <CardContent>
               <Table>
                 <TableCaption>
-                  {complianceQuery.data?.total ?? complianceItems.length} total compliance findings
+                  {complianceQuery.data?.total ?? complianceItems.length} total
+                  compliance findings
                 </TableCaption>
                 <TableHeader>
                   <TableRow>
@@ -289,7 +508,10 @@ export function FindingsView() {
                 <TableBody>
                   {complianceItems.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="text-center text-[var(--muted)]">
+                      <TableCell
+                        colSpan={5}
+                        className="text-center text-[var(--muted)]"
+                      >
                         No compliance findings match the active filters.
                       </TableCell>
                     </TableRow>
@@ -302,9 +524,21 @@ export function FindingsView() {
                             onClick={() => setSelectedCompliance(item)}
                             className="text-left hover:underline cursor-pointer"
                           >
-                            <div className="font-medium">{item.title}</div>
-                            <div className="font-mono text-xs text-[var(--muted)]">
-                              {item.rule_id}
+                            <div className="font-medium text-[var(--foreground)]">
+                              {item.title}
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-xs text-[var(--muted)]">
+                                {item.rule_id}
+                              </span>
+                              {item.fixer_id ? (
+                                <Badge
+                                  variant="ember"
+                                  className="px-1.5 py-0 font-mono text-[10px]"
+                                >
+                                  fixer
+                                </Badge>
+                              ) : null}
                             </div>
                           </button>
                         </TableCell>
@@ -326,13 +560,15 @@ export function FindingsView() {
                             >
                               Details
                             </Button>
-                            {canRequestRemediation &&
-                            item.result === "fail" ? (
+                            {canRequestRemediation && item.result === "fail" ? (
                               <Button
                                 size="sm"
                                 onClick={() => openRemediationForFinding(item)}
                               >
-                                <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+                                <Wrench
+                                  className="h-3.5 w-3.5"
+                                  aria-hidden="true"
+                                />
                                 <span>Remediate</span>
                               </Button>
                             ) : null}
@@ -350,15 +586,32 @@ export function FindingsView() {
         <TabsContent value="vulnerabilities">
           <Card>
             <CardHeader>
-              <CardTitle>Trivy Vulnerabilities, Secrets & Misconfigurations</CardTitle>
-              <CardDescription>
-                Normalized container, filesystem, and Kubernetes security findings.
-              </CardDescription>
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="flex items-center gap-2">
+                    <ShieldAlert
+                      className="h-4 w-4 text-[var(--destructive)]"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      Trivy Vulnerabilities, Secrets &amp; Misconfigurations
+                    </span>
+                  </CardTitle>
+                  <CardDescription>
+                    Normalized container, filesystem, and Kubernetes security
+                    findings.
+                  </CardDescription>
+                </div>
+                <Badge variant="mono">
+                  {vulnQuery.data?.total ?? vulnItems.length} total
+                </Badge>
+              </div>
             </CardHeader>
             <CardContent>
               <Table>
                 <TableCaption>
-                  {vulnQuery.data?.total ?? vulnItems.length} total vulnerability findings
+                  {vulnQuery.data?.total ?? vulnItems.length} total
+                  vulnerability findings
                 </TableCaption>
                 <TableHeader>
                   <TableRow>
@@ -373,7 +626,10 @@ export function FindingsView() {
                 <TableBody>
                   {vulnItems.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={6} className="text-center text-[var(--muted)]">
+                      <TableCell
+                        colSpan={6}
+                        className="text-center text-[var(--muted)]"
+                      >
                         No vulnerability findings match the active filters.
                       </TableCell>
                     </TableRow>
@@ -381,7 +637,7 @@ export function FindingsView() {
                     vulnItems.map((item) => (
                       <TableRow key={item.id}>
                         <TableCell>
-                          <div className="font-mono text-xs font-semibold">
+                          <div className="font-mono text-xs font-semibold text-[var(--foreground)]">
                             {item.vuln_id}
                           </div>
                           <div className="max-w-md truncate text-xs text-[var(--muted)]">
@@ -389,15 +645,20 @@ export function FindingsView() {
                           </div>
                         </TableCell>
                         <TableCell>
-                          <Badge variant="outline">{item.finding_kind}</Badge>
+                          <Badge variant="mono">{item.finding_kind}</Badge>
                         </TableCell>
                         <TableCell className="text-xs">
-                          <div>{item.package_name || item.target}</div>
-                          <div className="font-mono text-[var(--muted)]">
+                          <div className="font-medium text-[var(--foreground)]">
+                            {item.package_name || item.target}
+                          </div>
+                          <div className="font-mono text-[11px] text-[var(--muted)]">
                             {item.installed_version}
-                            {item.fixed_version
-                              ? ` -> ${item.fixed_version}`
-                              : ""}
+                            {item.fixed_version ? (
+                              <span className="text-[var(--success-text)]">
+                                {" "}
+                                -&gt; {item.fixed_version}
+                              </span>
+                            ) : null}
                           </div>
                         </TableCell>
                         <TableCell>
@@ -432,32 +693,36 @@ export function FindingsView() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Compliance Finding Detail</DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="font-mono text-xs">
               {selectedCompliance?.rule_id}
             </DialogDescription>
           </DialogHeader>
           {selectedCompliance ? (
             <div className="space-y-3 text-sm">
-              <p className="font-medium">{selectedCompliance.title}</p>
+              <p className="font-medium text-[var(--foreground)]">
+                {selectedCompliance.title}
+              </p>
               <div className="flex flex-wrap gap-2">
                 <StatusBadge status={selectedCompliance.severity} />
                 <StatusBadge status={selectedCompliance.result} />
                 <StatusBadge status={selectedCompliance.drift_state} />
               </div>
-              <div className="rounded-md border border-[var(--border-subtle)] p-3 text-xs space-y-1">
+              <div className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3 text-xs">
                 <div>
                   <span className="text-[var(--muted)]">Agent: </span>
-                  <span className="font-mono">{selectedCompliance.agent_id}</span>
+                  <span className="font-mono text-[var(--foreground)]">
+                    {selectedCompliance.agent_id}
+                  </span>
                 </div>
                 <div>
                   <span className="text-[var(--muted)]">Fixer ID: </span>
-                  <span className="font-mono">
+                  <span className="font-mono text-[var(--ember-text)]">
                     {selectedCompliance.fixer_id ?? "None"}
                   </span>
                 </div>
                 <div>
                   <span className="text-[var(--muted)]">Scanned At: </span>
-                  <span className="tabular-nums">
+                  <span className="font-mono-tabular text-[var(--foreground)]">
                     {new Date(selectedCompliance.scanned_at).toLocaleString()}
                   </span>
                 </div>
@@ -485,26 +750,32 @@ export function FindingsView() {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{selectedVuln?.vuln_id}</DialogTitle>
+            <DialogTitle className="font-mono">
+              {selectedVuln?.vuln_id}
+            </DialogTitle>
             <DialogDescription>
               {selectedVuln?.finding_kind} on {selectedVuln?.target}
             </DialogDescription>
           </DialogHeader>
           {selectedVuln ? (
             <div className="space-y-3 text-sm">
-              <p>{selectedVuln.title}</p>
-              <div className="rounded-md border border-[var(--border-subtle)] p-3 text-xs space-y-1">
+              <p className="text-[var(--foreground)]">{selectedVuln.title}</p>
+              <div className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3 text-xs">
                 <div>
                   <span className="text-[var(--muted)]">Package: </span>
-                  <span className="font-mono">{selectedVuln.package_name}</span>
+                  <span className="font-mono text-[var(--foreground)]">
+                    {selectedVuln.package_name}
+                  </span>
                 </div>
                 <div>
                   <span className="text-[var(--muted)]">Installed: </span>
-                  <span className="font-mono">{selectedVuln.installed_version}</span>
+                  <span className="font-mono text-[var(--foreground)]">
+                    {selectedVuln.installed_version}
+                  </span>
                 </div>
                 <div>
                   <span className="text-[var(--muted)]">Fixed Version: </span>
-                  <span className="font-mono">
+                  <span className="font-mono text-[var(--success-text)]">
                     {selectedVuln.fixed_version ?? "No upstream fix yet"}
                   </span>
                 </div>
@@ -522,7 +793,8 @@ export function FindingsView() {
           <DialogHeader>
             <DialogTitle>Request Remediation</DialogTitle>
             <DialogDescription>
-              Submit a remediation request for admin approval and Ed25519 signing.
+              Submit a remediation request for admin approval and Ed25519
+              signing.
             </DialogDescription>
           </DialogHeader>
           <form
@@ -536,6 +808,7 @@ export function FindingsView() {
               <Input
                 id="finding-rem-kind"
                 readOnly
+                className="font-mono text-xs"
                 {...remediationForm.register("kind")}
               />
             </div>
@@ -544,24 +817,28 @@ export function FindingsView() {
               <Label htmlFor="finding-rem-ref">Target Reference</Label>
               <Input
                 id="finding-rem-ref"
+                className="font-mono text-xs"
                 aria-invalid={!!remediationForm.formState.errors.target_ref}
                 {...remediationForm.register("target_ref")}
               />
               {remediationForm.formState.errors.target_ref ? (
-                <p role="alert" className="text-xs text-[var(--destructive)]">
+                <p
+                  role="alert"
+                  className="text-xs text-[var(--destructive-text)]"
+                >
                   {remediationForm.formState.errors.target_ref.message}
                 </p>
               ) : null}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2.5">
               <input
                 id="finding-rem-dry-run"
                 type="checkbox"
-                className="h-4 w-4"
+                className="h-4 w-4 accent-[var(--ember)]"
                 {...remediationForm.register("dry_run")}
               />
-              <Label htmlFor="finding-rem-dry-run">
+              <Label htmlFor="finding-rem-dry-run" className="cursor-pointer">
                 Dry-run only (preview changes without mutating host)
               </Label>
             </div>

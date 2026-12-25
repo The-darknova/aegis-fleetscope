@@ -3,7 +3,16 @@
 import * as React from "react";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Copy, KeyRound, Plus, Trash2 } from "lucide-react";
+import {
+  CheckCircle2,
+  Clock,
+  Copy,
+  FileCode2,
+  KeyRound,
+  Plus,
+  Shield,
+  Trash2,
+} from "lucide-react";
 import {
   useCreateEnrollmentTokenMutation,
   useCreatePolicyMutation,
@@ -164,6 +173,15 @@ export function PoliciesView() {
     setCopiedToken(true);
   };
 
+  const policies = policiesQuery.data?.items ?? [];
+  const tokens = tokensQuery.data?.items ?? [];
+  const enabledPoliciesCount = policies.filter((p) => p.is_enabled).length;
+  const openscapCount = policies.filter((p) => p.engine === "openscap").length;
+  const trivyCount = policies.filter((p) => p.engine === "trivy").length;
+  const activeTokens = tokens.filter((t) => !t.revoked_at);
+  const totalTokenUses = activeTokens.reduce((acc, t) => acc + t.used_count, 0);
+  const totalTokenCapacity = activeTokens.reduce((acc, t) => acc + t.max_uses, 0);
+
   return (
     <AppShell
       title="Policies & Enrollment Tokens"
@@ -182,46 +200,186 @@ export function PoliciesView() {
       ) : null}
 
       {revealedPlaintextToken ? (
-        <Alert variant="warning" className="mb-6">
-          <AlertTitle>One-Time Enrollment Token Created</AlertTitle>
+        <Alert variant="ember" className="mb-6">
+          <AlertTitle className="flex items-center gap-2">
+            <KeyRound className="h-4 w-4" aria-hidden="true" />
+            <span>One-Time Enrollment Token Created</span>
+          </AlertTitle>
           <AlertDescription className="space-y-3">
             <p>
               Copy this plaintext join token now. It is stored only as a SHA-256 hash on the server and cannot be retrieved again.
             </p>
-            <div className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--border)] bg-[var(--surface)] p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--ember-border)] bg-[var(--input-bg)] px-3 py-2.5">
               <code
                 data-testid="revealed-enrollment-token"
-                className="font-mono text-xs break-all select-all"
+                className="font-mono text-xs text-[var(--ember-text)] break-all select-all"
               >
                 {revealedPlaintextToken}
               </code>
-              <Button size="sm" variant="outline" onClick={copyPlaintextToken}>
-                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{copiedToken ? "Copied" : "Copy"}</span>
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => setRevealedPlaintextToken(null)}
-              >
-                Dismiss
-              </Button>
+              <div className="flex items-center gap-1.5">
+                <Button size="sm" variant="ember" onClick={copyPlaintextToken}>
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{copiedToken ? "Copied" : "Copy"}</span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setRevealedPlaintextToken(null)}
+                >
+                  Dismiss
+                </Button>
+              </div>
             </div>
           </AlertDescription>
         </Alert>
       ) : null}
 
+      {/* Policy & Enrollment Summary Strip */}
+      <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Card className="p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-[var(--muted)]">
+              Configured Policies
+            </span>
+            <Shield className="h-4 w-4 text-[var(--ember)]" aria-hidden="true" />
+          </div>
+          <div className="mt-2 flex items-baseline justify-between gap-2">
+            <span className="font-mono-tabular text-2xl font-bold text-[var(--foreground)]">
+              {policies.length}
+            </span>
+            <Badge variant="success">{enabledPoliciesCount} active</Badge>
+          </div>
+          <p className="mt-1 text-xs text-[var(--muted)]">
+            {policies.length - enabledPoliciesCount} disabled in fleet
+          </p>
+        </Card>
+
+        <Card className="p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-[var(--muted)]">
+              Scanner Engines
+            </span>
+            <FileCode2
+              className="h-4 w-4 text-[var(--info)]"
+              aria-hidden="true"
+            />
+          </div>
+          <div className="mt-2 flex items-center gap-2">
+            <Badge variant="ember">OpenSCAP: {openscapCount}</Badge>
+            <Badge variant="info">Trivy: {trivyCount}</Badge>
+          </div>
+          <p className="mt-2 text-xs text-[var(--muted)]">
+            XCCDF host &amp; container benchmarks
+          </p>
+        </Card>
+
+        <Card className="p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-[var(--muted)]">
+              Active Join Tokens
+            </span>
+            <KeyRound
+              className="h-4 w-4 text-[var(--success)]"
+              aria-hidden="true"
+            />
+          </div>
+          <div className="mt-2 flex items-baseline justify-between gap-2">
+            <span className="font-mono-tabular text-2xl font-bold text-[var(--foreground)]">
+              {canManage ? activeTokens.length : "--"}
+            </span>
+            <Badge variant="mono">TLS 1.3 mTLS</Badge>
+          </div>
+          <p className="mt-1 text-xs text-[var(--muted)]">
+            {canManage
+              ? `${tokens.length - activeTokens.length} revoked tokens`
+              : "Restricted to admins"}
+          </p>
+        </Card>
+
+        <Card className="p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-[var(--muted)]">
+              Enrollment Quota
+            </span>
+            <CheckCircle2
+              className="h-4 w-4 text-[var(--muted)]"
+              aria-hidden="true"
+            />
+          </div>
+          <div className="mt-2 flex items-baseline justify-between gap-2">
+            <span className="font-mono-tabular text-2xl font-bold text-[var(--foreground)]">
+              {canManage ? `${totalTokenUses}/${totalTokenCapacity}` : "--"}
+            </span>
+            <Badge variant="secondary">SHA-256 Hashed</Badge>
+          </div>
+          <p className="mt-1 text-xs text-[var(--muted)]">
+            Bounded-use onboarding capacity
+          </p>
+        </Card>
+      </div>
+
       <Tabs defaultValue="policies">
         <TabsList>
-          <TabsTrigger value="policies">Scan Policies</TabsTrigger>
-          <TabsTrigger value="tokens">Enrollment Tokens</TabsTrigger>
+          <TabsTrigger value="policies" className="gap-2">
+            <span>Scan Policies</span>
+            <Badge variant="mono">{policies.length}</Badge>
+          </TabsTrigger>
+          <TabsTrigger value="tokens" className="gap-2">
+            <span>Enrollment Tokens</span>
+            {canManage ? <Badge variant="mono">{tokens.length}</Badge> : null}
+          </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="policies">
+        <TabsContent value="policies" className="space-y-6">
+          {policies.length > 0 ? (
+            <div className="grid gap-4 md:grid-cols-3">
+              {policies.slice(0, 3).map((pol) => (
+                <Card
+                  key={`card-${pol.id}`}
+                  className="flex flex-col justify-between p-4 transition-colors hover:border-[var(--border-strong)]"
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <StatusBadge
+                        status={pol.is_enabled ? "approved" : "offline"}
+                      />
+                      <Badge
+                        variant={pol.engine === "trivy" ? "info" : "ember"}
+                      >
+                        {pol.engine}
+                      </Badge>
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-semibold text-[var(--foreground)]">
+                        {pol.name}
+                      </h3>
+                      <p
+                        className="mt-1 truncate font-mono text-[11px] text-[var(--muted)]"
+                        title={pol.profile_id}
+                      >
+                        {pol.profile_id}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-xs">
+                    <Badge variant="mono">{pol.target_type}</Badge>
+                    <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--muted)]">
+                      <Clock className="h-3 w-3" aria-hidden="true" />
+                      {pol.schedule_cron || "on-demand"}
+                    </span>
+                  </div>
+                </Card>
+              ))}
+            </div>
+          ) : null}
+
           <Card>
             <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <CardTitle>Compliance & Vulnerability Policies</CardTitle>
+                <CardTitle className="flex items-center gap-2">
+                  <span>Compliance &amp; Vulnerability Policies</span>
+                  <Badge variant="mono">{policies.length}</Badge>
+                </CardTitle>
                 <CardDescription>
                   Define OpenSCAP XCCDF profiles and Trivy scan targets.
                 </CardDescription>
@@ -271,7 +429,10 @@ export function PoliciesView() {
                           {...policyForm.register("name")}
                         />
                         {policyForm.formState.errors.name ? (
-                          <p role="alert" className="text-xs text-[var(--destructive)]">
+                          <p
+                            role="alert"
+                            className="text-xs text-[var(--destructive-text)]"
+                          >
                             {policyForm.formState.errors.name.message}
                           </p>
                         ) : null}
@@ -292,7 +453,9 @@ export function PoliciesView() {
                                   <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                  <SelectItem value="openscap">openscap</SelectItem>
+                                  <SelectItem value="openscap">
+                                    openscap
+                                  </SelectItem>
                                   <SelectItem value="trivy">trivy</SelectItem>
                                 </SelectContent>
                               </Select>
@@ -335,11 +498,15 @@ export function PoliciesView() {
                         </Label>
                         <Input
                           id="pol-profile"
+                          className="font-mono text-xs"
                           placeholder="xccdf_org.ssgproject.content_profile_cis_level1_server"
                           {...policyForm.register("profile_id")}
                         />
                         {policyForm.formState.errors.profile_id ? (
-                          <p role="alert" className="text-xs text-[var(--destructive)]">
+                          <p
+                            role="alert"
+                            className="text-xs text-[var(--destructive-text)]"
+                          >
                             {policyForm.formState.errors.profile_id.message}
                           </p>
                         ) : null}
@@ -351,11 +518,15 @@ export function PoliciesView() {
                         </Label>
                         <Input
                           id="pol-content"
+                          className="font-mono text-xs"
                           placeholder="/usr/share/xml/scap/ssg/content/ssg-ubuntu2404-ds.xml"
                           {...policyForm.register("content_ref")}
                         />
                         {policyForm.formState.errors.content_ref ? (
-                          <p role="alert" className="text-xs text-[var(--destructive)]">
+                          <p
+                            role="alert"
+                            className="text-xs text-[var(--destructive-text)]"
+                          >
                             {policyForm.formState.errors.content_ref.message}
                           </p>
                         ) : null}
@@ -367,11 +538,15 @@ export function PoliciesView() {
                         </Label>
                         <Input
                           id="pol-sha"
+                          className="font-mono text-xs"
                           placeholder="64-character hex digest"
                           {...policyForm.register("content_sha256")}
                         />
                         {policyForm.formState.errors.content_sha256 ? (
-                          <p role="alert" className="text-xs text-[var(--destructive)]">
+                          <p
+                            role="alert"
+                            className="text-xs text-[var(--destructive-text)]"
+                          >
                             {policyForm.formState.errors.content_sha256.message}
                           </p>
                         ) : null}
@@ -399,37 +574,62 @@ export function PoliciesView() {
             </CardHeader>
             <CardContent>
               <Table>
-                <TableCaption>
-                  {(policiesQuery.data?.items ?? []).length} configured policies
-                </TableCaption>
+                <TableCaption>{policies.length} configured policies</TableCaption>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Name</TableHead>
                     <TableHead>Engine / Target</TableHead>
-                    <TableHead>Profile</TableHead>
+                    <TableHead>Profile &amp; Content</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {(policiesQuery.data?.items ?? []).length === 0 ? (
+                  {policies.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="text-center text-[var(--muted)]">
+                      <TableCell
+                        colSpan={5}
+                        className="py-8 text-center text-[var(--muted)]"
+                      >
                         No scan policies configured yet.
                       </TableCell>
                     </TableRow>
                   ) : (
-                    (policiesQuery.data?.items ?? []).map((pol) => (
+                    policies.map((pol) => (
                       <TableRow key={pol.id}>
-                        <TableCell className="font-medium">{pol.name}</TableCell>
-                        <TableCell className="text-xs">
-                          <Badge variant="outline">{pol.engine}</Badge>{" "}
-                          <span className="text-[var(--muted)]">
-                            {pol.target_type}
-                          </span>
+                        <TableCell>
+                          <div className="font-medium text-[var(--foreground)]">
+                            {pol.name}
+                          </div>
+                          {pol.schedule_cron ? (
+                            <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)]">
+                              cron: {pol.schedule_cron}
+                            </div>
+                          ) : null}
                         </TableCell>
-                        <TableCell className="max-w-xs truncate font-mono text-xs">
-                          {pol.profile_id}
+                        <TableCell>
+                          <div className="flex items-center gap-1.5">
+                            <Badge
+                              variant={pol.engine === "trivy" ? "info" : "ember"}
+                            >
+                              {pol.engine}
+                            </Badge>
+                            <Badge variant="mono">{pol.target_type}</Badge>
+                          </div>
+                        </TableCell>
+                        <TableCell className="max-w-xs">
+                          <div
+                            className="truncate font-mono text-xs text-[var(--foreground)]"
+                            title={pol.profile_id}
+                          >
+                            {pol.profile_id}
+                          </div>
+                          <div
+                            className="mt-0.5 truncate font-mono text-[11px] text-[var(--muted)]"
+                            title={pol.content_ref}
+                          >
+                            {pol.content_ref}
+                          </div>
                         </TableCell>
                         <TableCell>
                           <StatusBadge
@@ -478,7 +678,7 @@ export function PoliciesView() {
 
         <TabsContent value="tokens">
           {!canManage ? (
-            <Alert>
+            <Alert variant="ember">
               <AlertTitle>Admin Role Required</AlertTitle>
               <AlertDescription>
                 Viewing and minting mTLS enrollment tokens requires the admin or owner role.
@@ -488,9 +688,16 @@ export function PoliciesView() {
             <Card>
               <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <CardTitle>Agent Enrollment Tokens</CardTitle>
+                  <CardTitle className="flex items-center gap-2">
+                    <span>Agent Enrollment Tokens</span>
+                    <Badge variant="mono">{tokens.length}</Badge>
+                  </CardTitle>
                   <CardDescription>
-                    Short-lived, SHA-256 hashed join tokens used by `AgentService.Enroll`.
+                    Short-lived, SHA-256 hashed join tokens used by{" "}
+                    <code className="rounded bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--foreground)]">
+                      AgentService.Enroll
+                    </code>
+                    .
                   </CardDescription>
                 </div>
                 <Dialog open={tokenModalOpen} onOpenChange={setTokenModalOpen}>
@@ -531,7 +738,10 @@ export function PoliciesView() {
                           {...tokenForm.register("label")}
                         />
                         {tokenForm.formState.errors.label ? (
-                          <p role="alert" className="text-xs text-[var(--destructive)]">
+                          <p
+                            role="alert"
+                            className="text-xs text-[var(--destructive-text)]"
+                          >
                             {tokenForm.formState.errors.label.message}
                           </p>
                         ) : null}
@@ -575,12 +785,16 @@ export function PoliciesView() {
                             type="number"
                             min={1}
                             max={10000}
+                            className="font-mono-tabular"
                             {...tokenForm.register("max_uses", {
                               valueAsNumber: true,
                             })}
                           />
                           {tokenForm.formState.errors.max_uses ? (
-                            <p role="alert" className="text-xs text-[var(--destructive)]">
+                            <p
+                              role="alert"
+                              className="text-xs text-[var(--destructive-text)]"
+                            >
                               {tokenForm.formState.errors.max_uses.message}
                             </p>
                           ) : null}
@@ -593,12 +807,16 @@ export function PoliciesView() {
                             type="number"
                             min={1}
                             max={8760}
+                            className="font-mono-tabular"
                             {...tokenForm.register("expires_in_hours", {
                               valueAsNumber: true,
                             })}
                           />
                           {tokenForm.formState.errors.expires_in_hours ? (
-                            <p role="alert" className="text-xs text-[var(--destructive)]">
+                            <p
+                              role="alert"
+                              className="text-xs text-[var(--destructive-text)]"
+                            >
                               {
                                 tokenForm.formState.errors.expires_in_hours
                                   .message
@@ -636,7 +854,7 @@ export function PoliciesView() {
                   </TableCaption>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Label</TableHead>
+                      <TableHead>Label &amp; ID</TableHead>
                       <TableHead>Usage</TableHead>
                       <TableHead>Expires</TableHead>
                       <TableHead>State</TableHead>
@@ -644,44 +862,77 @@ export function PoliciesView() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {(tokensQuery.data?.items ?? []).length === 0 ? (
+                    {tokens.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={5} className="text-center text-[var(--muted)]">
+                        <TableCell
+                          colSpan={5}
+                          className="py-8 text-center text-[var(--muted)]"
+                        >
                           No enrollment tokens minted yet.
                         </TableCell>
                       </TableRow>
                     ) : (
-                      (tokensQuery.data?.items ?? []).map((tok) => (
-                        <TableRow key={tok.id}>
-                          <TableCell className="font-medium">
-                            {tok.label}
-                          </TableCell>
-                          <TableCell className="tabular-nums text-xs">
-                            {tok.used_count} / {tok.max_uses}
-                          </TableCell>
-                          <TableCell className="tabular-nums text-xs">
-                            {new Date(tok.expires_at).toLocaleString()}
-                          </TableCell>
-                          <TableCell>
-                            <StatusBadge
-                              status={tok.revoked_at ? "revoked" : "approved"}
-                            />
-                          </TableCell>
-                          <TableCell className="text-right">
-                            {!tok.revoked_at ? (
-                              <Button
-                                size="sm"
-                                variant="destructive"
-                                onClick={() =>
-                                  revokeTokenMutation.mutate(tok.id)
-                                }
-                              >
-                                Revoke
-                              </Button>
-                            ) : null}
-                          </TableCell>
-                        </TableRow>
-                      ))
+                      tokens.map((tok) => {
+                        const usagePct =
+                          tok.max_uses > 0
+                            ? Math.min(
+                                100,
+                                Math.round((tok.used_count / tok.max_uses) * 100),
+                              )
+                            : 0;
+                        return (
+                          <TableRow key={tok.id}>
+                            <TableCell>
+                              <div className="font-medium text-[var(--foreground)]">
+                                {tok.label}
+                              </div>
+                              <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)]">
+                                id: {tok.id.slice(0, 8)}
+                              </div>
+                            </TableCell>
+                            <TableCell className="min-w-[140px]">
+                              <div className="flex items-center gap-2.5">
+                                <div className="threshold-track max-w-[84px]">
+                                  <div
+                                    className="threshold-fill"
+                                    style={{
+                                      width: `${usagePct}%`,
+                                      backgroundColor:
+                                        usagePct >= 100
+                                          ? "var(--warning)"
+                                          : "var(--ember)",
+                                    }}
+                                  />
+                                </div>
+                                <span className="font-mono-tabular text-xs text-[var(--foreground)]">
+                                  {tok.used_count} / {tok.max_uses}
+                                </span>
+                              </div>
+                            </TableCell>
+                            <TableCell className="font-mono-tabular text-xs text-[var(--muted)]">
+                              {new Date(tok.expires_at).toLocaleString()}
+                            </TableCell>
+                            <TableCell>
+                              <StatusBadge
+                                status={tok.revoked_at ? "revoked" : "approved"}
+                              />
+                            </TableCell>
+                            <TableCell className="text-right">
+                              {!tok.revoked_at ? (
+                                <Button
+                                  size="sm"
+                                  variant="destructive"
+                                  onClick={() =>
+                                    revokeTokenMutation.mutate(tok.id)
+                                  }
+                                >
+                                  Revoke
+                                </Button>
+                              ) : null}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })
                     )}
                   </TableBody>
                 </Table>

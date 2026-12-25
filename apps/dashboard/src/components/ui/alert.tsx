@@ -3,18 +3,22 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const alertVariants = cva(
-  "relative w-full rounded-lg border px-4 py-3 text-sm",
+  "relative w-full rounded-xl border px-4 py-3 text-sm transition-colors",
   {
     variants: {
       variant: {
         default:
           "border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]",
         destructive:
-          "border-red-600/40 bg-red-500/10 text-red-700 dark:text-red-300",
+          "border-[var(--destructive-border)] bg-[var(--destructive-soft)] text-[var(--destructive-text)]",
         success:
-          "border-emerald-600/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+          "border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-text)]",
         warning:
-          "border-amber-600/40 bg-amber-500/10 text-amber-800 dark:text-amber-300",
+          "border-[var(--warning-border)] bg-[var(--warning-soft)] text-[var(--warning-text)]",
+        ember:
+          "border-[var(--ember-border)] bg-[var(--ember-soft)] text-[var(--ember-text)]",
+        info:
+          "border-[var(--info-border)] bg-[var(--info-soft)] text-[var(--info-text)]",
       },
     },
     defaultVariants: {

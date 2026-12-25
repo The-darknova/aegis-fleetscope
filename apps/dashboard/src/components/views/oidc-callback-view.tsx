@@ -71,12 +71,23 @@ export function OidcCallbackView() {
   return (
     <main
       id="main-content"
-      className="flex min-h-screen items-center justify-center bg-[var(--background)] px-4 py-12"
+      className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[var(--background)] px-4 py-12"
     >
-      <Card className="w-full max-w-md">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          backgroundImage:
+            "radial-gradient(ellipse 60% 40% at 50% 0%, var(--ember-soft), transparent 68%)",
+        }}
+      />
+
+      <Card className="relative z-10 w-full max-w-md">
         <CardHeader>
-          <div className="mb-2 flex items-center gap-2">
-            <Shield className="h-5 w-5 text-[var(--primary)]" aria-hidden="true" />
+          <div className="mb-2 flex items-center gap-2.5">
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-[#F97316] via-[#EA580C] to-[#DC2626] text-white shadow-xs">
+              <Shield className="h-4 w-4" aria-hidden="true" />
+            </span>
             <CardTitle>Completing OIDC Sign In</CardTitle>
           </div>
           <CardDescription>
@@ -95,9 +106,16 @@ export function OidcCallbackView() {
               </Button>
             </>
           ) : (
-            <p role="status" className="text-sm text-[var(--muted)]">
-              Exchanging authorization code with identity provider...
-            </p>
+            <div
+              role="status"
+              className="flex items-center gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3.5 py-3 text-sm text-[var(--muted)]"
+            >
+              <span
+                className="inline-block h-2 w-2 rounded-full bg-[var(--ember)] sse-pulse-dot"
+                aria-hidden="true"
+              />
+              <span>Exchanging authorization code with identity provider...</span>
+            </div>
           )}
         </CardContent>
       </Card>

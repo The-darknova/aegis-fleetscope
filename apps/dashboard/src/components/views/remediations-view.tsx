@@ -3,7 +3,17 @@
 import * as React from "react";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { CheckCircle2, Plus, ShieldAlert, XCircle } from "lucide-react";
+import {
+  CheckCircle2,
+  Eye,
+  KeyRound,
+  Lock,
+  Plus,
+  ShieldAlert,
+  ShieldCheck,
+  Terminal,
+  XCircle,
+} from "lucide-react";
 import {
   useAgents,
   useApproveRemediationMutation,
@@ -60,6 +70,25 @@ import {
   type CreateRemediationFormValues,
   type RejectRemediationFormValues,
 } from "@/lib/schemas";
+
+function renderDiffLines(output: string) {
+  const lines = (output || "(empty output)").split("\n");
+  return lines.map((line, index) => {
+    let lineClass = "text-[var(--foreground)]";
+    if (line.startsWith("+") && !line.startsWith("+++")) {
+      lineClass = "bg-[var(--success-soft)] text-[var(--success-text)]";
+    } else if (line.startsWith("-") && !line.startsWith("---")) {
+      lineClass = "bg-[var(--destructive-soft)] text-[var(--destructive-text)]";
+    } else if (line.startsWith("@@")) {
+      lineClass = "text-[var(--info-text)]";
+    }
+    return (
+      <div key={`${index}-${line.slice(0, 16)}`} className={`px-2 py-0.5 ${lineClass}`}>
+        {line || " "}
+      </div>
+    );
+  });
+}
 
 export function RemediationsView() {
   const { client, hasRole, user, session, isAuthenticated } = useAppSession();
@@ -153,143 +182,254 @@ export function RemediationsView() {
   const twoPersonEnabled =
     orgQuery.data?.require_two_person_remediation ?? true;
 
+  const items = remediationsQuery.data?.items ?? [];
+  const totalCount = remediationsQuery.data?.total ?? 0;
+  const pendingCount = items.filter(
+    (item) => item.status === "pending_approval",
+  ).length;
+  const signedCount = items.filter((item) => Boolean(item.signing_key_id)).length;
+  const dryRunCount = items.filter((item) => item.dry_run).length;
+
   return (
     <AppShell
       title="Remediation Center"
       description="Human-approved, Ed25519-signed allowlisted remediation jobs with dry-run support."
       actions={
-        canCreate ? (
-          <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-            <DialogTrigger asChild>
-              <Button>
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                <span>New Remediation Request</span>
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Create Remediation Request</DialogTitle>
-                <DialogDescription>
-                  Select an agent, allowlisted fixer or OpenSCAP rule, and dry-run mode.
-                </DialogDescription>
-              </DialogHeader>
-              <form
-                onSubmit={createForm.handleSubmit((values) =>
-                  createMutation.mutate(values),
-                )}
-                className="space-y-4"
-              >
-                <div className="space-y-1.5">
-                  <Label htmlFor="rem-agent">
-                    Agent <span aria-hidden="true">*</span>
-                  </Label>
-                  <Controller
-                    control={createForm.control}
-                    name="agent_id"
-                    render={({ field }) => (
-                      <Select value={field.value} onValueChange={field.onChange}>
-                        <SelectTrigger id="rem-agent">
-                          <SelectValue placeholder="Select target agent" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {(agentsQuery.data?.items ?? []).map((agent) => (
-                            <SelectItem key={agent.id} value={agent.id}>
-                              {agent.hostname} ({agent.status})
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="success" className="hidden sm:inline-flex">
+            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>No-Shell Executor</span>
+          </Badge>
+          {canCreate ? (
+            <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+              <DialogTrigger asChild>
+                <Button>
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span>New Remediation Request</span>
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Create Remediation Request</DialogTitle>
+                  <DialogDescription>
+                    Select an agent, allowlisted fixer or OpenSCAP rule, and dry-run mode.
+                  </DialogDescription>
+                </DialogHeader>
+                <form
+                  onSubmit={createForm.handleSubmit((values) =>
+                    createMutation.mutate(values),
+                  )}
+                  className="space-y-4"
+                >
+                  <div className="space-y-1.5">
+                    <Label htmlFor="rem-agent">
+                      Agent <span aria-hidden="true">*</span>
+                    </Label>
+                    <Controller
+                      control={createForm.control}
+                      name="agent_id"
+                      render={({ field }) => (
+                        <Select
+                          value={field.value}
+                          onValueChange={field.onChange}
+                        >
+                          <SelectTrigger id="rem-agent">
+                            <SelectValue placeholder="Select target agent" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {(agentsQuery.data?.items ?? []).map((agent) => (
+                              <SelectItem key={agent.id} value={agent.id}>
+                                {agent.hostname} ({agent.status})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                    />
+                    {createForm.formState.errors.agent_id ? (
+                      <p
+                        role="alert"
+                        className="text-xs text-[var(--destructive-text)]"
+                      >
+                        {createForm.formState.errors.agent_id.message}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="rem-kind">Kind</Label>
+                    <Controller
+                      control={createForm.control}
+                      name="kind"
+                      render={({ field }) => (
+                        <Select
+                          value={field.value}
+                          onValueChange={field.onChange}
+                        >
+                          <SelectTrigger id="rem-kind">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="builtin_fixer">
+                              builtin_fixer
                             </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    )}
-                  />
-                  {createForm.formState.errors.agent_id ? (
-                    <p role="alert" className="text-xs text-[var(--destructive)]">
-                      {createForm.formState.errors.agent_id.message}
-                    </p>
-                  ) : null}
-                </div>
+                            <SelectItem value="oscap_rule">
+                              oscap_rule
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                      )}
+                    />
+                  </div>
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="rem-kind">Kind</Label>
-                  <Controller
-                    control={createForm.control}
-                    name="kind"
-                    render={({ field }) => (
-                      <Select value={field.value} onValueChange={field.onChange}>
-                        <SelectTrigger id="rem-kind">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="builtin_fixer">
-                            builtin_fixer
-                          </SelectItem>
-                          <SelectItem value="oscap_rule">oscap_rule</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    )}
-                  />
-                </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="rem-target">
+                      Target Reference <span aria-hidden="true">*</span>
+                    </Label>
+                    <Input
+                      id="rem-target"
+                      className="font-mono text-xs"
+                      aria-required="true"
+                      aria-invalid={!!createForm.formState.errors.target_ref}
+                      aria-describedby={
+                        createForm.formState.errors.target_ref
+                          ? "rem-target-error"
+                          : undefined
+                      }
+                      placeholder="sysctl.net_ipv4_ip_forward_disable"
+                      {...createForm.register("target_ref")}
+                    />
+                    {createForm.formState.errors.target_ref ? (
+                      <p
+                        id="rem-target-error"
+                        role="alert"
+                        className="text-xs text-[var(--destructive-text)]"
+                      >
+                        {createForm.formState.errors.target_ref.message}
+                      </p>
+                    ) : null}
+                  </div>
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="rem-target">
-                    Target Reference <span aria-hidden="true">*</span>
-                  </Label>
-                  <Input
-                    id="rem-target"
-                    aria-required="true"
-                    aria-invalid={!!createForm.formState.errors.target_ref}
-                    aria-describedby={
-                      createForm.formState.errors.target_ref
-                        ? "rem-target-error"
-                        : undefined
-                    }
-                    placeholder="sysctl.net_ipv4_ip_forward_disable"
-                    {...createForm.register("target_ref")}
-                  />
-                  {createForm.formState.errors.target_ref ? (
-                    <p
-                      id="rem-target-error"
-                      role="alert"
-                      className="text-xs text-[var(--destructive)]"
+                  <div className="flex items-center gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-2.5">
+                    <input
+                      id="rem-dry-run"
+                      type="checkbox"
+                      className="h-4 w-4 accent-[var(--ember)]"
+                      {...createForm.register("dry_run")}
+                    />
+                    <Label htmlFor="rem-dry-run" className="cursor-pointer">
+                      Execute in dry-run verification mode
+                    </Label>
+                  </div>
+
+                  <DialogFooter>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setCreateOpen(false)}
                     >
-                      {createForm.formState.errors.target_ref.message}
-                    </p>
-                  ) : null}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <input
-                    id="rem-dry-run"
-                    type="checkbox"
-                    className="h-4 w-4"
-                    {...createForm.register("dry_run")}
-                  />
-                  <Label htmlFor="rem-dry-run">
-                    Execute in dry-run verification mode
-                  </Label>
-                </div>
-
-                <DialogFooter>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setCreateOpen(false)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button type="submit" disabled={createMutation.isPending}>
-                    {createMutation.isPending
-                      ? "Creating..."
-                      : "Create Request"}
-                  </Button>
-                </DialogFooter>
-              </form>
-            </DialogContent>
-          </Dialog>
-        ) : null
+                      Cancel
+                    </Button>
+                    <Button type="submit" disabled={createMutation.isPending}>
+                      {createMutation.isPending
+                        ? "Creating..."
+                        : "Create Request"}
+                    </Button>
+                  </DialogFooter>
+                </form>
+              </DialogContent>
+            </Dialog>
+          ) : null}
+        </div>
       }
     >
+      {/* Queue Summary Strip */}
+      <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Card className="p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-[var(--muted)]">
+              Awaiting Approval
+            </span>
+            <ShieldAlert
+              className="h-4 w-4 text-[var(--ember)]"
+              aria-hidden="true"
+            />
+          </div>
+          <div className="mt-2 flex items-baseline justify-between gap-2">
+            <span className="font-mono-tabular text-2xl font-bold text-[var(--foreground)]">
+              {pendingCount}
+            </span>
+            <Badge variant={pendingCount > 0 ? "ember" : "secondary"}>
+              Queue
+            </Badge>
+          </div>
+          <p className="mt-1 text-xs text-[var(--muted)]">
+            {totalCount} total requests tracked
+          </p>
+        </Card>
+
+        <Card className="p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-[var(--muted)]">
+              Ed25519 Signed
+            </span>
+            <KeyRound
+              className="h-4 w-4 text-[var(--success)]"
+              aria-hidden="true"
+            />
+          </div>
+          <div className="mt-2 flex items-baseline justify-between gap-2">
+            <span className="font-mono-tabular text-2xl font-bold text-[var(--foreground)]">
+              {signedCount}
+            </span>
+            <Badge variant="success">Verified</Badge>
+          </div>
+          <p className="mt-1 text-xs text-[var(--muted)]">
+            Canonical payload signatures
+          </p>
+        </Card>
+
+        <Card className="p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-[var(--muted)]">
+              Dry-Run Verification
+            </span>
+            <Terminal
+              className="h-4 w-4 text-[var(--info)]"
+              aria-hidden="true"
+            />
+          </div>
+          <div className="mt-2 flex items-baseline justify-between gap-2">
+            <span className="font-mono-tabular text-2xl font-bold text-[var(--foreground)]">
+              {dryRunCount}
+            </span>
+            <Badge variant="info">Safe Preview</Badge>
+          </div>
+          <p className="mt-1 text-xs text-[var(--muted)]">
+            {items.length - dryRunCount} live apply requests
+          </p>
+        </Card>
+
+        <Card className="p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-[var(--muted)]">
+              Governance Control
+            </span>
+            <Lock className="h-4 w-4 text-[var(--muted)]" aria-hidden="true" />
+          </div>
+          <div className="mt-2 flex items-center gap-2">
+            <Badge variant={twoPersonEnabled ? "success" : "warning"}>
+              {twoPersonEnabled ? "2-Person Enforced" : "Single Approver"}
+            </Badge>
+          </div>
+          <p className="mt-2 text-xs text-[var(--muted)]">
+            Append-only audit trail active
+          </p>
+        </Card>
+      </div>
+
       {twoPersonEnabled ? (
-        <Alert className="mb-6">
+        <Alert variant="ember" className="mb-6">
           <AlertTitle className="flex items-center gap-2">
             <ShieldAlert className="h-4 w-4" aria-hidden="true" />
             <span>Two-Person Approval Policy Active</span>
@@ -315,7 +455,10 @@ export function RemediationsView() {
       <Card>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <CardTitle>Remediation Queue & Executions</CardTitle>
+            <CardTitle className="flex items-center gap-2">
+              <span>Remediation Queue &amp; Executions</span>
+              <Badge variant="mono">{totalCount}</Badge>
+            </CardTitle>
             <CardDescription>
               All approvals sign canonical payloads with Ed25519 and write append-only audit logs.
             </CardDescription>
@@ -330,7 +473,9 @@ export function RemediationsView() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All statuses</SelectItem>
-                <SelectItem value="pending_approval">Pending Approval</SelectItem>
+                <SelectItem value="pending_approval">
+                  Pending Approval
+                </SelectItem>
                 <SelectItem value="approved">Approved</SelectItem>
                 <SelectItem value="executed">Executed</SelectItem>
                 <SelectItem value="rejected">Rejected</SelectItem>
@@ -342,53 +487,73 @@ export function RemediationsView() {
         <CardContent>
           <Table>
             <TableCaption>
-              Showing {remediationsQuery.data?.items.length ?? 0} of{" "}
-              {remediationsQuery.data?.total ?? 0} remediation requests
+              Showing {items.length} of {totalCount} remediation requests
             </TableCaption>
             <TableHeader>
               <TableRow>
                 <TableHead>Target</TableHead>
                 <TableHead>Mode</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead>Signing Key</TableHead>
+                <TableHead>Ed25519 Signature</TableHead>
                 <TableHead>Created</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {(remediationsQuery.data?.items ?? []).length === 0 ? (
+              {items.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center text-[var(--muted)]">
+                  <TableCell
+                    colSpan={6}
+                    className="py-8 text-center text-[var(--muted)]"
+                  >
                     No remediation requests found.
                   </TableCell>
                 </TableRow>
               ) : (
-                (remediationsQuery.data?.items ?? []).map((item) => {
+                items.map((item) => {
                   const isSelfRequest =
                     twoPersonEnabled && item.requested_by === currentUserId;
                   const isPending = item.status === "pending_approval";
                   return (
                     <TableRow key={item.id}>
                       <TableCell>
-                        <div className="font-mono text-xs font-semibold">
+                        <div className="font-mono text-xs font-semibold text-[var(--foreground)]">
                           {item.target_ref}
                         </div>
-                        <div className="text-xs text-[var(--muted)]">
-                          {item.kind} / agent {item.agent_id.slice(0, 8)}
+                        <div className="mt-1 flex items-center gap-1.5 text-xs text-[var(--muted)]">
+                          <Badge variant="mono">{item.kind}</Badge>
+                          <span className="font-mono text-[11px]">
+                            agent {item.agent_id.slice(0, 8)}
+                          </span>
                         </div>
                       </TableCell>
                       <TableCell>
-                        <Badge variant={item.dry_run ? "secondary" : "warning"}>
+                        <Badge variant={item.dry_run ? "info" : "ember"}>
                           {item.dry_run ? "dry_run" : "apply"}
                         </Badge>
                       </TableCell>
                       <TableCell>
                         <StatusBadge status={item.status} />
                       </TableCell>
-                      <TableCell className="font-mono text-xs">
-                        {item.signing_key_id ?? "--"}
+                      <TableCell>
+                        {item.signing_key_id ? (
+                          <div className="flex flex-col items-start gap-1">
+                            <Badge variant="success">
+                              <ShieldCheck
+                                className="h-3 w-3"
+                                aria-hidden="true"
+                              />
+                              <span>Ed25519 Signed</span>
+                            </Badge>
+                            <span className="font-mono text-[11px] text-[var(--muted)]">
+                              kid: {item.signing_key_id}
+                            </span>
+                          </div>
+                        ) : (
+                          <Badge variant="secondary">Unsigned</Badge>
+                        )}
                       </TableCell>
-                      <TableCell className="text-xs text-[var(--muted)] tabular-nums">
+                      <TableCell className="font-mono-tabular text-xs text-[var(--muted)]">
                         {new Date(item.created_at).toLocaleString()}
                       </TableCell>
                       <TableCell className="text-right">
@@ -398,7 +563,8 @@ export function RemediationsView() {
                             variant="outline"
                             onClick={() => setInspectTarget(item)}
                           >
-                            Inspect
+                            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Inspect</span>
                           </Button>
                           {canApproveOrReject && isPending ? (
                             <>
@@ -484,7 +650,10 @@ export function RemediationsView() {
                 {...rejectForm.register("reason")}
               />
               {rejectForm.formState.errors.reason ? (
-                <p role="alert" className="text-xs text-[var(--destructive)]">
+                <p
+                  role="alert"
+                  className="text-xs text-[var(--destructive-text)]"
+                >
                   {rejectForm.formState.errors.reason.message}
                 </p>
               ) : null}
@@ -513,78 +682,122 @@ export function RemediationsView() {
         open={Boolean(inspectTarget)}
         onOpenChange={(open) => !open && setInspectTarget(null)}
       >
-        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+        <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Remediation Execution Detail</DialogTitle>
-            <DialogDescription>
+            <DialogTitle className="flex items-center gap-2">
+              <span>Remediation Execution Detail</span>
+              {inspectTarget ? (
+                <Badge variant={inspectTarget.dry_run ? "info" : "ember"}>
+                  {inspectTarget.dry_run ? "dry_run" : "apply"}
+                </Badge>
+              ) : null}
+            </DialogTitle>
+            <DialogDescription className="font-mono text-xs">
               Request {inspectTarget?.id}
             </DialogDescription>
           </DialogHeader>
           {inspectTarget ? (
             <div className="space-y-4 text-xs">
-              <div className="grid gap-2 rounded-md border border-[var(--border-subtle)] p-3 sm:grid-cols-2">
+              <div className="grid gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3.5 sm:grid-cols-2">
                 <div>
-                  <span className="text-[var(--muted)]">Nonce: </span>
-                  <span className="font-mono">{inspectTarget.nonce}</span>
+                  <div className="text-[11px] text-[var(--muted)]">
+                    Target Reference
+                  </div>
+                  <div className="mt-0.5 font-mono font-semibold text-[var(--foreground)]">
+                    {inspectTarget.target_ref}
+                  </div>
                 </div>
                 <div>
-                  <span className="text-[var(--muted)]">Expires: </span>
-                  <span className="tabular-nums">
+                  <div className="text-[11px] text-[var(--muted)]">
+                    Ed25519 Signing Key ID
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-1.5">
+                    {inspectTarget.signing_key_id ? (
+                      <Badge variant="success">
+                        <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                        <span className="font-mono">
+                          {inspectTarget.signing_key_id}
+                        </span>
+                      </Badge>
+                    ) : (
+                      <Badge variant="secondary">Unsigned</Badge>
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[var(--muted)]">Nonce</div>
+                  <div className="mt-0.5 break-all font-mono text-[var(--foreground)]">
+                    {inspectTarget.nonce}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[var(--muted)]">Expires</div>
+                  <div className="mt-0.5 font-mono-tabular text-[var(--foreground)]">
                     {new Date(inspectTarget.expires_at).toLocaleString()}
-                  </span>
+                  </div>
                 </div>
-                <div>
-                  <span className="text-[var(--muted)]">Signing Key ID: </span>
-                  <span className="font-mono">
-                    {inspectTarget.signing_key_id ?? "Unsigned"}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[var(--muted)]">Rejection Reason: </span>
-                  <span>{inspectTarget.rejection_reason ?? "None"}</span>
-                </div>
+                {inspectTarget.rejection_reason ? (
+                  <div className="sm:col-span-2">
+                    <div className="text-[11px] text-[var(--destructive-text)]">
+                      Rejection Reason
+                    </div>
+                    <div className="mt-0.5 text-[var(--foreground)]">
+                      {inspectTarget.rejection_reason}
+                    </div>
+                  </div>
+                ) : null}
               </div>
 
               <div>
-                <h3 className="mb-2 font-semibold uppercase tracking-wide text-[var(--muted)]">
-                  Execution Records
-                </h3>
+                <div className="mb-2 flex items-center justify-between">
+                  <h3 className="flex items-center gap-1.5 font-semibold uppercase tracking-wide text-[var(--muted)]">
+                    <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Dry-Run Plan &amp; Execution Records</span>
+                  </h3>
+                  <Badge variant="mono">
+                    {(inspectTarget.executions ?? []).length} runs
+                  </Badge>
+                </div>
                 {(inspectTarget.executions ?? []).length === 0 ? (
-                  <p className="text-sm text-[var(--muted)]">
+                  <div className="rounded-lg border border-dashed border-[var(--border)] bg-[var(--input-bg)] p-4 text-center text-sm text-[var(--muted)]">
                     No execution results reported yet.
-                  </p>
+                  </div>
                 ) : (
                   <div className="space-y-3">
                     {(inspectTarget.executions ?? []).map((exec) => (
                       <div
                         key={exec.id}
-                        className="rounded-md border border-[var(--border)] p-3 space-y-2"
+                        className="space-y-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <StatusBadge
-                              status={exec.exit_code === 0 ? "success" : "failed"}
+                              status={
+                                exec.exit_code === 0 ? "success" : "failed"
+                              }
                             />
-                            <Badge variant="outline">
-                              exit {exec.exit_code}
-                            </Badge>
-                            <Badge variant="secondary">
+                            <Badge variant="mono">exit {exec.exit_code}</Badge>
+                            <Badge
+                              variant={exec.changed ? "ember" : "secondary"}
+                            >
                               {exec.changed ? "changed" : "no-op"}
                             </Badge>
                           </div>
-                          <span className="text-[var(--muted)] tabular-nums">
+                          <span className="font-mono-tabular text-[var(--muted)]">
                             {new Date(exec.completed_at).toLocaleString()}
                           </span>
                         </div>
-                        <div>
-                          <span className="text-[var(--muted)]">Output SHA-256: </span>
-                          <span className="font-mono break-all">
+                        <div className="rounded border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-1.5">
+                          <span className="text-[var(--muted)]">
+                            Output SHA-256:{" "}
+                          </span>
+                          <span className="break-all font-mono text-[var(--foreground)]">
                             {exec.output_sha256}
                           </span>
                         </div>
-                        <pre className="max-h-48 overflow-auto rounded bg-[var(--surface-elevated)] p-2 font-mono text-xs whitespace-pre-wrap">
-                          {exec.output_summary || "(empty output)"}
-                        </pre>
+                        <div className="max-h-56 overflow-auto rounded-lg border border-[var(--border)] bg-[var(--input-bg)] py-2 font-mono text-xs leading-relaxed">
+                          {renderDiffLines(exec.output_summary)}
+                        </div>
                       </div>
                     ))}
                   </div>

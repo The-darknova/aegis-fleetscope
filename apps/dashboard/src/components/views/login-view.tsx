@@ -4,7 +4,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Shield } from "lucide-react";
+import { KeyRound, Moon, Shield, Sun } from "lucide-react";
 import { useLoginMutation, useOidcStartMutation } from "@aegis/api-client";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -25,11 +25,57 @@ import {
   type LoginFormValues,
   type OidcStartFormValues,
 } from "@/lib/schemas";
+import { cn } from "@/lib/utils";
+
+const THEME_STORAGE_KEY = "aegis-theme";
+const THEME_EVENT_NAME = "aegis-theme-change";
+
+function readStoredTheme(): "dark" | "light" {
+  if (typeof window === "undefined") return "dark";
+  try {
+    return window.localStorage.getItem(THEME_STORAGE_KEY) === "light"
+      ? "light"
+      : "dark";
+  } catch {
+    return "dark";
+  }
+}
+
+function subscribeTheme(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const handleChange = () => onStoreChange();
+  window.addEventListener("storage", handleChange);
+  window.addEventListener(THEME_EVENT_NAME, handleChange);
+  return () => {
+    window.removeEventListener("storage", handleChange);
+    window.removeEventListener(THEME_EVENT_NAME, handleChange);
+  };
+}
+
+function applyThemeToDocument(theme: "dark" | "light") {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  root.classList.remove("dark", "light");
+  root.classList.add(theme);
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch {
+    // Ignore storage write errors in restricted browsing contexts.
+  }
+  window.dispatchEvent(new Event(THEME_EVENT_NAME));
+}
 
 export function LoginView() {
   const router = useRouter();
   const { client, setSession, isAuthenticated } = useAppSession();
   const [serverError, setServerError] = React.useState<string | null>(null);
+
+  const theme = React.useSyncExternalStore(
+    subscribeTheme,
+    readStoredTheme,
+    () => "dark" as const,
+  );
+  const darkMode = theme === "dark";
 
   React.useEffect(() => {
     if (isAuthenticated) {
@@ -89,16 +135,69 @@ export function LoginView() {
   return (
     <main
       id="main-content"
-      className="flex min-h-screen items-center justify-center bg-[var(--background)] px-4 py-12"
+      className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[var(--background)] px-4 py-12"
     >
-      <div className="w-full max-w-md space-y-6">
+      {/* Subtle Obsidian Path atmospheric glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          backgroundImage:
+            "radial-gradient(ellipse 60% 40% at 50% 0%, var(--ember-soft), transparent 68%)",
+        }}
+      />
+
+      {/* Top-right Dark / Light Theme Toggle */}
+      <div className="absolute right-4 top-4 z-10 sm:right-6 sm:top-6">
+        <div
+          role="group"
+          aria-label="Theme appearance"
+          className="inline-grid grid-cols-2 gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 shadow-xs"
+        >
+          <button
+            type="button"
+            onClick={() => applyThemeToDocument("dark")}
+            aria-pressed={darkMode}
+            aria-label={darkMode ? "Dark mode" : "Switch to dark mode"}
+            className={cn(
+              "inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+              darkMode
+                ? "border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--foreground)]"
+                : "border border-transparent text-[var(--muted)] hover:text-[var(--foreground)]",
+            )}
+          >
+            <Moon className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Dark</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => applyThemeToDocument("light")}
+            aria-pressed={!darkMode}
+            aria-label={!darkMode ? "Light mode" : "Switch to light mode"}
+            className={cn(
+              "inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+              !darkMode
+                ? "border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--foreground)]"
+                : "border border-transparent text-[var(--muted)] hover:text-[var(--foreground)]",
+            )}
+          >
+            <Sun className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Light</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="relative z-10 w-full max-w-md space-y-5">
         <div className="text-center">
-          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)]">
+          <div className="mx-auto mb-3.5 grid h-12 w-12 place-items-center rounded-xl bg-gradient-to-br from-[#F97316] via-[#EA580C] to-[#DC2626] text-white shadow-md">
             <Shield className="h-6 w-6" aria-hidden="true" />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight">Aegis FleetScope</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-[var(--foreground)]">
+            Aegis FleetScope
+          </h1>
           <p className="mt-1 text-sm text-[var(--muted)]">
-            Sign in to manage fleet compliance, vulnerabilities, and signed remediations.
+            Sign in to manage fleet compliance, vulnerabilities, and signed
+            remediations.
           </p>
         </div>
 
@@ -146,7 +245,7 @@ export function LoginView() {
                   <p
                     id="login-email-error"
                     role="alert"
-                    className="text-xs text-[var(--destructive)]"
+                    className="text-xs text-[var(--destructive-text)]"
                   >
                     {loginForm.formState.errors.email.message}
                   </p>
@@ -174,7 +273,7 @@ export function LoginView() {
                   <p
                     id="login-password-error"
                     role="alert"
-                    className="text-xs text-[var(--destructive)]"
+                    className="text-xs text-[var(--destructive-text)]"
                   >
                     {loginForm.formState.errors.password.message}
                   </p>
@@ -182,7 +281,9 @@ export function LoginView() {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="login-org-slug">Organization Slug (optional)</Label>
+                <Label htmlFor="login-org-slug">
+                  Organization Slug (optional)
+                </Label>
                 <Input
                   id="login-org-slug"
                   type="text"
@@ -201,7 +302,7 @@ export function LoginView() {
                   <p
                     id="login-org-slug-error"
                     role="alert"
-                    className="text-xs text-[var(--destructive)]"
+                    className="text-xs text-[var(--destructive-text)]"
                   >
                     {loginForm.formState.errors.org_slug.message}
                   </p>
@@ -221,7 +322,13 @@ export function LoginView() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Enterprise OIDC SSO</CardTitle>
+            <CardTitle className="flex items-center gap-2">
+              <KeyRound
+                className="h-4 w-4 text-[var(--ember)]"
+                aria-hidden="true"
+              />
+              <span>Enterprise OIDC SSO</span>
+            </CardTitle>
             <CardDescription>
               Redirect to your organization identity provider via PKCE.
             </CardDescription>
@@ -255,7 +362,7 @@ export function LoginView() {
                   <p
                     id="oidc-org-slug-error"
                     role="alert"
-                    className="text-xs text-[var(--destructive)]"
+                    className="text-xs text-[var(--destructive-text)]"
                   >
                     {oidcForm.formState.errors.org_slug.message}
                   </p>
@@ -275,6 +382,14 @@ export function LoginView() {
             </form>
           </CardContent>
         </Card>
+
+        <div className="flex items-center justify-center gap-2.5 pt-1 text-[11px] text-[var(--muted)]">
+          <span className="font-mono">TLS 1.3 mTLS</span>
+          <span aria-hidden="true">|</span>
+          <span>PostgreSQL RLS Isolated</span>
+          <span aria-hidden="true">|</span>
+          <span>Ed25519 Signed Ops</span>
+        </div>
       </div>
     </main>
   );
